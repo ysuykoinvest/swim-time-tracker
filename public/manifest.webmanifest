@@ -1,0 +1,23 @@
+{
+  "name": "スイムタイム記録",
+  "short_name": "スイム記録",
+  "description": "水泳の記録・ベスト更新・タイム推移を管理するアプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0284c7",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='44' fill='%230284c7'/%3E%3Cpath d='M28 114c18 0 18-15 36-15s18 15 36 15 18-15 36-15 18 15 28 15' fill='none' stroke='%23ffffff' stroke-width='11' stroke-linecap='round'/%3E%3Cpath d='M28 144c18 0 18-15 36-15s18 15 36 15 18-15 36-15 18 15 28 15' fill='none' stroke='%23bae6fd' stroke-width='11' stroke-linecap='round'/%3E%3Ccircle cx='126' cy='62' r='17' fill='%23ffffff'/%3E%3Cpath d='M52 84l34-15 22 18' fill='none' stroke='%23ffffff' stroke-width='11' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='116' fill='%230284c7'/%3E%3Cpath d='M76 304c48 0 48-40 96-40s48 40 96 40 48-40 96-40 48 40 72 40' fill='none' stroke='%23ffffff' stroke-width='28' stroke-linecap='round'/%3E%3Cpath d='M76 384c48 0 48-40 96-40s48 40 96 40 48-40 96-40 48 40 72 40' fill='none' stroke='%23bae6fd' stroke-width='28' stroke-linecap='round'/%3E%3Ccircle cx='336' cy='166' r='44' fill='%23ffffff'/%3E%3Cpath d='M138 224l90-40 58 48' fill='none' stroke='%23ffffff' stroke-width='28' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
