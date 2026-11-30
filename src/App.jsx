@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-const SWIMMERS = [
-  { id: 'riku', name: '莉玖', role: '長男' },
-  { id: 'aoi', name: '葵生', role: '長女' },
-  { id: 'keita', name: '敬大', role: '次男' },
-];
+const SWIMMERS = ['莉玖', '葵生', '敬大'];
 
 const EVENTS = [
   '25m 自由形',
@@ -25,7 +21,6 @@ const STORAGE_KEY = 'swim_time_tracker_records_v1';
 function parseTimeToMs(input) {
   if (!input) return null;
   const cleaned = String(input).trim().replace('：', ':');
-  // 形式: "mm:ss.cc" または "ss.cc" または "ss"
   const match = cleaned.match(/^(?:(\d+):)?(\d{1,2})(?:\.(\d{1,2}))?$/);
   if (!match) return null;
 
@@ -71,8 +66,8 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
 
   if (series.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
-        {swimmerName}さんの「{eventName}」の記録がまだありません。記録を追加すると推移グラフが表示されます。
+      <div className="rounded-xl border border-dashed border-sky-200 bg-sky-50/50 p-6 text-center text-sm text-sky-700/80">
+        {swimmerName}の「{eventName}」の記録がまだありません。記録を追加すると推移グラフが表示されます。
       </div>
     );
   }
@@ -99,7 +94,6 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
       series.length === 1
         ? padLeft + plotW / 2
         : padLeft + (idx / (series.length - 1)) * plotW;
-    // タイムは短いほど速いので、上が速い（小さい値）になるように配置
     const ratio = (item.timeMs - yMin) / ySpan;
     const y = padTop + ratio * plotH;
     return { ...item, x, y, isBest: item.timeMs === bestMs };
@@ -109,18 +103,17 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-sky-900/75">
         <span>
-          表示件数: <strong className="text-slate-900">{series.length}件</strong>（上が速いタイム）
+          表示件数: <strong className="text-sky-950">{series.length}件</strong>（上が速いタイム）
         </span>
         <span>
           自己ベスト: <strong className="text-amber-600">{formatMs(bestMs)}</strong>
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-2">
+      <div className="overflow-x-auto rounded-xl border border-sky-100 bg-sky-50/40 p-2">
         <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full min-w-[440px]">
-          {/* 水平グリッド線とY軸ラベル */}
           {[0, 0.5, 1].map((t) => {
             const y = padTop + t * plotH;
             const labelMs = yMin + t * ySpan;
@@ -131,7 +124,7 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="#e2e8f0"
+                  stroke="#bae6fd"
                   strokeDasharray="4 4"
                 />
                 <text
@@ -139,7 +132,7 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
                   y={y + 4}
                   textAnchor="end"
                   fontSize="11"
-                  fill="#64748b"
+                  fill="#0369a1"
                 >
                   {formatMs(labelMs)}
                 </text>
@@ -147,19 +140,17 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
             );
           })}
 
-          {/* 折れ線 */}
           {points.length > 1 && (
             <polyline
               fill="none"
-              stroke="#0284c7"
-              strokeWidth="2.5"
+              stroke="#0ea5e9"
+              strokeWidth="3"
               strokeLinejoin="round"
               strokeLinecap="round"
               points={polylinePoints}
             />
           )}
 
-          {/* データポイント */}
           {points.map((p, idx) => (
             <g key={p.id}>
               <circle
@@ -175,8 +166,8 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
                 y={p.y - 10}
                 textAnchor="middle"
                 fontSize="11"
-                fontWeight={p.isBest ? '700' : '500'}
-                fill={p.isBest ? '#b45309' : '#0f172a'}
+                fontWeight={p.isBest ? '700' : '600'}
+                fill={p.isBest ? '#b45309' : '#0369a1'}
               >
                 {formatMs(p.timeMs)}
               </text>
@@ -185,7 +176,7 @@ function TimeTrendChart({ records, swimmerName, eventName }) {
                 y={height - 14}
                 textAnchor="middle"
                 fontSize="10"
-                fill="#64748b"
+                fill="#0284c7"
               >
                 {p.date.slice(5)} #{idx + 1}
               </text>
@@ -228,7 +219,6 @@ export default function App() {
     }
   }, [records]);
 
-  // 「氏名 + 種目」ごとの自己ベスト（最小タイムms）を算出
   const bestBySwimmerAndEvent = useMemo(() => {
     const map = new Map();
     for (const r of records) {
@@ -315,47 +305,44 @@ export default function App() {
   }, [records, filterSwimmer]);
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-12 text-slate-900">
-      <header className="sticky top-0 z-10 border-b border-sky-200 bg-sky-600 text-white shadow-sm">
+    <div className="min-h-screen bg-gradient-to-b from-sky-50 via-white to-cyan-50/60 pb-12 text-sky-950">
+      <header className="sticky top-0 z-10 border-b border-sky-200/80 bg-gradient-to-r from-sky-500 to-cyan-500 text-white shadow-sm">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
           <div>
             <h1 className="text-lg font-bold tracking-tight">スイムタイム記録</h1>
-            <p className="text-xs text-sky-100">莉玖・葵生・敬大のタイム＆ベスト管理</p>
+            <p className="text-xs text-sky-50">莉玖・葵生・敬大のタイム＆ベスト管理</p>
           </div>
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={records.length === 0}
-            className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-sky-600 shadow-xs transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-45"
           >
             CSV書き出し
           </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl space-y-6 px-4 pt-5">
+      <main className="mx-auto max-w-3xl space-y-5 px-4 pt-5">
         {/* 入力カード */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-          <h2 className="mb-3 text-sm font-bold text-slate-800">タイムを記録する</h2>
+        <section className="rounded-2xl border border-sky-100 bg-white p-4 shadow-xs sm:p-5">
+          <h2 className="mb-3 text-sm font-bold text-sky-900">タイムを記録する</h2>
 
           <div className="mb-4 grid grid-cols-3 gap-2">
-            {SWIMMERS.map((s) => {
-              const active = selectedSwimmer === s.name;
+            {SWIMMERS.map((name) => {
+              const active = selectedSwimmer === name;
               return (
                 <button
-                  key={s.id}
+                  key={name}
                   type="button"
-                  onClick={() => setSelectedSwimmer(s.name)}
-                  className={`rounded-xl border px-3 py-2 text-center transition ${
+                  onClick={() => setSelectedSwimmer(name)}
+                  className={`rounded-xl border px-3 py-2.5 text-center text-sm font-bold transition ${
                     active
-                      ? 'border-sky-600 bg-sky-600 text-white shadow-sm'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      ? 'border-sky-500 bg-sky-500 text-white shadow-xs'
+                      : 'border-sky-100 bg-sky-50/70 text-sky-900 hover:bg-sky-100/80'
                   }`}
                 >
-                  <div className="text-sm font-bold">{s.name}</div>
-                  <div className={`text-[11px] ${active ? 'text-sky-100' : 'text-slate-500'}`}>
-                    {s.role}
-                  </div>
+                  {name}
                 </button>
               );
             })}
@@ -364,21 +351,21 @@ export default function App() {
           <form onSubmit={handleAddRecord} className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">日付</label>
+                <label className="mb-1 block text-xs font-medium text-sky-800">日付</label>
                 <input
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-sky-950 focus:border-sky-400 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">種目</label>
+                <label className="mb-1 block text-xs font-medium text-sky-800">種目</label>
                 <select
                   value={eventName}
                   onChange={(e) => setEventName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-sky-950 focus:border-sky-400 focus:outline-none"
                 >
                   {EVENTS.map((ev) => (
                     <option key={ev} value={ev}>
@@ -389,7 +376,7 @@ export default function App() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
+                <label className="mb-1 block text-xs font-medium text-sky-800">
                   タイム（例: 32.45 / 1:05.20）
                 </label>
                 <input
@@ -398,13 +385,13 @@ export default function App() {
                   placeholder="32.45"
                   value={timeInput}
                   onChange={(e) => setTimeInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold tabular-nums focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-semibold text-sky-950 tabular-nums focus:border-sky-400 focus:outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">
+              <label className="mb-1 block text-xs font-medium text-sky-800">
                 メモ（大会名・ターン・体調など任意）
               </label>
               <input
@@ -412,7 +399,7 @@ export default function App() {
                 placeholder="例: 冬季記録会・ベスト更新！"
                 value={memo}
                 onChange={(e) => setMemo(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-sky-950 focus:border-sky-400 focus:outline-none"
               />
             </div>
 
@@ -424,7 +411,7 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-sky-600 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-sky-700"
+              className="w-full rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 py-2.5 text-sm font-bold text-white shadow-xs transition hover:from-sky-600 hover:to-cyan-600"
             >
               {selectedSwimmer}のタイムを保存
             </button>
@@ -432,25 +419,25 @@ export default function App() {
         </section>
 
         {/* 種目別タイム推移グラフ */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <section className="rounded-2xl border border-sky-100 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-3 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-            <h2 className="text-sm font-bold text-slate-800">種目別タイム推移グラフ</h2>
+            <h2 className="text-sm font-bold text-sky-900">種目別タイム推移グラフ</h2>
             <div className="flex flex-wrap gap-2">
               <select
                 value={chartSwimmer}
                 onChange={(e) => setChartSwimmer(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                className="rounded-lg border border-sky-200 bg-sky-50/60 px-2.5 py-1.5 text-xs font-semibold text-sky-900"
               >
-                {SWIMMERS.map((s) => (
-                  <option key={s.id} value={s.name}>
-                    {s.name}
+                {SWIMMERS.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
                   </option>
                 ))}
               </select>
               <select
                 value={chartEvent}
                 onChange={(e) => setChartEvent(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                className="rounded-lg border border-sky-200 bg-sky-50/60 px-2.5 py-1.5 text-xs font-semibold text-sky-900"
               >
                 {EVENTS.map((ev) => (
                   <option key={ev} value={ev}>
@@ -469,21 +456,21 @@ export default function App() {
         </section>
 
         {/* 記録一覧（自己ベスト自動ハイライト） */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <section className="rounded-2xl border border-sky-100 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-800">記録一覧</h2>
+            <h2 className="text-sm font-bold text-sky-900">記録一覧</h2>
             <div className="flex flex-wrap gap-1.5">
-              {['ALL', ...SWIMMERS.map((s) => s.name)].map((tab) => {
+              {['ALL', ...SWIMMERS].map((tab) => {
                 const active = filterSwimmer === tab;
                 return (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setFilterSwimmer(tab)}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    className={`rounded-full px-3 py-1 text-xs font-bold transition ${
                       active
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? 'bg-sky-500 text-white'
+                        : 'bg-sky-50 text-sky-800 hover:bg-sky-100'
                     }`}
                   >
                     {tab === 'ALL' ? '全員' : tab}
@@ -494,11 +481,11 @@ export default function App() {
           </div>
 
           {visibleRecords.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-500">
+            <p className="py-8 text-center text-sm text-sky-700/75">
               表示できる記録がありません。上のフォームからタイムを追加してください。
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-sky-50">
               {visibleRecords.map((r) => {
                 const bestMs = bestBySwimmerAndEvent.get(`${r.swimmer}__${r.event}`);
                 const isBest = bestMs != null && r.timeMs === bestMs;
@@ -506,17 +493,17 @@ export default function App() {
                 return (
                   <li
                     key={r.id}
-                    className={`flex items-center justify-between gap-3 py-3 px-2.5 rounded-lg ${
-                      isBest ? 'bg-amber-50/80 ring-1 ring-amber-200 my-1' : ''
+                    className={`flex items-center justify-between gap-3 rounded-xl px-3 py-3 ${
+                      isBest ? 'my-1 bg-amber-50/90 ring-1 ring-amber-200' : ''
                     }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800">
+                        <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800">
                           {r.swimmer}
                         </span>
-                        <span className="text-xs font-semibold text-slate-700">{r.event}</span>
-                        <span className="text-xs text-slate-400">{r.date}</span>
+                        <span className="text-xs font-semibold text-sky-950">{r.event}</span>
+                        <span className="text-xs text-sky-600/80">{r.date}</span>
                         {isBest && (
                           <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-amber-950">
                             自己ベスト
@@ -524,14 +511,14 @@ export default function App() {
                         )}
                       </div>
                       {r.memo && (
-                        <p className="mt-1 truncate text-xs text-slate-500">{r.memo}</p>
+                        <p className="mt-1 truncate text-xs text-sky-700/75">{r.memo}</p>
                       )}
                     </div>
 
                     <div className="flex items-center gap-3">
                       <span
                         className={`text-base font-bold tabular-nums ${
-                          isBest ? 'text-amber-700' : 'text-slate-900'
+                          isBest ? 'text-amber-700' : 'text-sky-950'
                         }`}
                       >
                         {formatMs(r.timeMs)}
@@ -539,7 +526,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => handleDelete(r.id)}
-                        className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        className="rounded px-2 py-1 text-xs text-sky-500 hover:bg-rose-50 hover:text-rose-600"
                         title="削除"
                       >
                         削除
