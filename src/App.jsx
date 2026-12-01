@@ -12,20 +12,35 @@ const EVENTS = [
   '50m 自由形',
   '100m 自由形',
   '200m 自由形',
+  '400m 自由形',
+  '800m 自由形',
+  '1500m 自由形',
   '25m 背泳ぎ',
   '50m 背泳ぎ',
   '100m 背泳ぎ',
+  '200m 背泳ぎ',
   '25m 平泳ぎ',
   '50m 平泳ぎ',
   '100m 平泳ぎ',
+  '200m 平泳ぎ',
   '25m バタフライ',
   '50m バタフライ',
   '100m バタフライ',
+  '200m バタフライ',
   '100m 個人メドレー',
   '200m 個人メドレー',
+  '400m 個人メドレー',
 ];
 
 const STORAGE_KEY = 'swim_time_tracker_records_v1';
+
+// 水路に応じた選択肢を返す（長水路50mでは25m種目を除外）
+function getAvailableEventsForCourse(courseId) {
+  if (courseId === '50m') {
+    return EVENTS.filter((ev) => !ev.startsWith('25m '));
+  }
+  return EVENTS;
+}
 
 // 数字列（最大6桁: MMSScc）をミリ秒に変換
 function digitsToMs(digits) {
@@ -88,7 +103,7 @@ function getEventDistance(eventName) {
   return m ? parseInt(m[1], 10) : 100;
 }
 
-// 水路と種目に応じたLapの刻み幅（長水路は常に50m刻み）
+// 水路と種目に応じたLapの刻み幅（長水路は常に50m刻み、短水路は50m以下25m刻み・100m以上50m刻み）
 function getLapStep(eventName, courseId) {
   if (courseId === '50m') return 50;
   const totalDist = getEventDistance(eventName);
@@ -96,10 +111,11 @@ function getLapStep(eventName, courseId) {
 }
 
 // 種目と水路に応じたデフォルトのLap距離行を生成
+// 400m以上の長距離種目は初期表示を1行（50m）にしてスマートに開始
 function createDefaultLapsForEvent(eventName, courseId = '25m') {
   const totalDist = getEventDistance(eventName);
   const step = getLapStep(eventName, courseId);
-  const count = Math.max(1, Math.floor(totalDist / step));
+  const count = totalDist >= 400 ? 1 : Math.max(1, Math.floor(totalDist / step));
   return Array.from({ length: count }, (_, idx) => ({
     id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
     distance: `${(idx + 1) * step}m`,
@@ -358,6 +374,16 @@ export default function App() {
     }
   }, [records]);
 
+  const formEventOptions = useMemo(
+    () => getAvailableEventsForCourse(course),
+    [course]
+  );
+
+  const chartEventOptions = useMemo(
+    () => getAvailableEventsForCourse(chartCourse),
+    [chartCourse]
+  );
+
   const lastFilledLapDigits = useMemo(() => {
     for (let i = laps.length - 1; i >= 0; i--) {
       if (laps[i].digits) return laps[i].digits;
@@ -369,6 +395,9 @@ export default function App() {
     manualGoalDigits !== null ? manualGoalDigits : lastFilledLapDigits;
   const isAutoSyncedFromLap =
     manualGoalDigits === null && Boolean(lastFilledLapDigits);
+
+  const isLongDistanceEvent = getEventDistance(eventName) >= 400;
+  const nextLapLabel = suggestNextLapDistance(laps, eventName, course);
 
   const bestByKey = useMemo(() => {
     const map = new Map();
@@ -418,11 +447,20 @@ export default function App() {
 
   const handleCourseChange = (nextCourse) => {
     setCourse(nextCourse);
-    // まだ数字が未入力であれば、新しい水路の刻み幅でLap行を再生成する
-    const hasAnyInput = laps.some((l) => Boolean(l.digits));
-    if (!hasAnyInput) {
-      setLaps(createDefaultLapsForEvent(eventName, nextCourse));
-      setManualGoalDigits(null);
+    const available = getAvailableEventsForCourse(nextCourse);
+    const nextEvent = available.includes(eventName)
+      ? eventName
+      : available[0] || '50m 自由形';
+    setEventName(nextEvent);
+    setLaps(createDefaultLapsForEvent(nextEvent, nextCourse));
+    setManualGoalDigits(null);
+  };
+
+  const handleChartCourseChange = (nextCourse) => {
+    setChartCourse(nextCourse);
+    const available = getAvailableEventsForCourse(nextCourse);
+    if (!available.includes(chartEvent) && available.length > 0) {
+      setChartEvent(available[0]);
     }
   };
 
@@ -647,7 +685,7 @@ export default function App() {
                   onChange={(e) => handleEventChange(e.target.value)}
                   className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm text-sky-950 focus:border-sky-400 focus:ring-2 focus:ring-sky-200 focus:outline-none"
                 >
-                  {EVENTS.map((ev) => (
+                  {formEventOptions.map((ev) => (
                     <option key={ev} value={ev}>
                       {ev}
                     </option>
@@ -658,13 +696,15 @@ export default function App() {
 
             {/* ① Lapタイム入力エリア */}
             <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-sky-900">
                     Lapタイム（通過タイム）
                   </span>
                   <span className="ml-1.5 text-[11px] text-sky-600">
-                    ※最後のLapがゴールタイムに自動反映
+                    {isLongDistanceEvent
+                      ? '※長距離は必要なLapを順に追加（最後のLapがゴールに反映）'
+                      : '※最後のLapがゴールタイムに自動反映'}
                   </span>
                 </div>
                 <button
@@ -672,7 +712,7 @@ export default function App() {
                   onClick={handleAddLapRow}
                   className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-bold text-sky-700 shadow-2xs transition hover:bg-sky-100"
                 >
-                  ＋ Lapを追加
+                  {isLongDistanceEvent ? `＋ Lapを追加（${nextLapLabel}）` : '＋ Lapを追加'}
                 </button>
               </div>
 
@@ -800,7 +840,7 @@ export default function App() {
             <div className="flex flex-wrap gap-2">
               <select
                 value={chartCourse}
-                onChange={(e) => setChartCourse(e.target.value)}
+                onChange={(e) => handleChartCourseChange(e.target.value)}
                 className="rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-xs font-semibold text-sky-900"
               >
                 {COURSES.map((c) => (
@@ -814,7 +854,7 @@ export default function App() {
                 onChange={(e) => setChartEvent(e.target.value)}
                 className="rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-xs font-semibold text-sky-900"
               >
-                {EVENTS.map((ev) => (
+                {chartEventOptions.map((ev) => (
                   <option key={ev} value={ev}>
                     {ev}
                   </option>
