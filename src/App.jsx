@@ -27,19 +27,35 @@ const EVENTS = [
 
 const STORAGE_KEY = 'swim_time_tracker_records_v1';
 
-function parseTimeToMs(input) {
-  if (!input) return null;
-  const cleaned = String(input).trim().replace('：', ':');
-  const match = cleaned.match(/^(?:(\d+):)?(\d{1,2})(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
-
-  const minutes = match[1] ? parseInt(match[1], 10) : 0;
-  const seconds = parseInt(match[2], 10);
-  const centiRaw = match[3] ? match[3].padEnd(2, '0') : '00';
-  const centiseconds = parseInt(centiRaw, 10);
-
+// 数字列（最大6桁: MMSScc）をミリ秒に変換
+function digitsToMs(digits) {
+  const clean = String(digits || '').replace(/\D/g, '').slice(0, 6);
+  if (!clean) return null;
+  const padded = clean.padStart(6, '0');
+  const minutes = parseInt(padded.slice(0, 2), 10);
+  const seconds = parseInt(padded.slice(2, 4), 10);
+  const centis = parseInt(padded.slice(4, 6), 10);
   if (seconds >= 60) return null;
-  return (minutes * 60 + seconds) * 1000 + centiseconds * 10;
+  const total = (minutes * 60 + seconds) * 1000 + centis * 10;
+  return total > 0 ? total : null;
+}
+
+// 入力中の数字列をプレビュー表示用に整形（例: "3245" -> "32.45", "10520" -> "1:05.20"）
+function formatDigitsPreview(digits) {
+  const clean = String(digits || '').replace(/\D/g, '').slice(0, 6);
+  if (!clean) return '';
+  if (clean.length <= 2) {
+    return `0.${clean.padStart(2, '0')}`;
+  }
+  if (clean.length <= 4) {
+    const sec = clean.slice(0, -2);
+    const centi = clean.slice(-2);
+    return `${parseInt(sec, 10)}.${centi}`;
+  }
+  const min = parseInt(clean.slice(0, -4), 10);
+  const sec = clean.slice(-4, -2);
+  const centi = clean.slice(-2);
+  return `${min}:${sec}.${centi}`;
 }
 
 function formatMs(ms) {
@@ -65,6 +81,86 @@ function todayString() {
 
 function courseShortLabel(courseId) {
   return courseId === '50m' ? '長水路' : '短水路';
+}
+
+// 種目名から距離数値を取得（例: "200m 個人メドレー" -> 200）
+function getEventDistance(eventName) {
+  const m = String(eventName).match(/^(\d+)m/);
+  return m ? parseInt(m[1], 10) : 100;
+}
+
+// 次のLap距離の初期候補を推定（50m刻み、50m種目なら25m）
+function suggestNextLapDistance(existingLaps, eventName) {
+  const totalDist = getEventDistance(eventName);
+  const step = totalDist <= 50 ? 25 : 50;
+  if (existingLaps.length === 0) return `${step}m`;
+  const lastDist = parseInt(existingLaps[existingLaps.length - 1].distance, 10);
+  if (!Number.isNaN(lastDist)) {
+    return `${lastDist + step}m`;
+  }
+  return `${step * (existingLaps.length + 1)}m`;
+}
+
+// 数字自動整形つきのタイム入力コンポーネント
+function DigitTimeInput({ digits, onChangeDigits, placeholder = '3245', size = 'normal' }) {
+  const formatted = formatDigitsPreview(digits);
+  const padded = String(digits || '').replace(/\D/g, '').slice(0, 6).padStart(6, '0');
+  const secVal = parseInt(padded.slice(2, 4), 10);
+  const isInvalidSec = digits.length >= 3 && secVal >= 60;
+
+  const handleChange = (e) => {
+    const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+    onChangeDigits(next);
+  };
+
+  return (
+    <div className="relative">
+      <div
+        className={`flex items-center justify-between rounded-xl border bg-white px-3 transition focus-within:ring-2 ${
+          isInvalidSec
+            ? 'border-rose-400 focus-within:border-rose-500 focus-within:ring-rose-200'
+            : 'border-sky-200 focus-within:border-sky-400 focus-within:ring-sky-200'
+        } ${size === 'small' ? 'py-1.5' : 'py-2'}`}
+      >
+        <input
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          placeholder={`例: ${placeholder}`}
+          value={digits}
+          onChange={handleChange}
+          className={`w-full bg-transparent font-bold tracking-wider text-sky-950 tabular-nums placeholder:font-normal placeholder:text-sky-300 focus:outline-none ${
+            size === 'small' ? 'text-xs' : 'text-sm'
+          }`}
+        />
+        <div className="ml-2 flex shrink-0 items-center gap-1.5">
+          {digits ? (
+            <>
+              <span
+                className={`rounded-md px-2 py-0.5 font-bold tabular-nums ${
+                  isInvalidSec
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-sky-100 text-sky-800'
+                } ${size === 'small' ? 'text-xs' : 'text-sm'}`}
+              >
+                {isInvalidSec ? '秒エラー' : formatted}
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeDigits('')}
+                className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-sky-400 hover:bg-sky-50 hover:text-sky-700"
+                title="クリア"
+              >
+                ×
+              </button>
+            </>
+          ) : (
+            <span className="text-[11px] text-sky-400">数字のみ</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function TimeTrendChart({ records, swimmerName, eventName, courseId }) {
@@ -227,7 +323,8 @@ export default function App() {
   const [course, setCourse] = useState('25m');
   const [eventName, setEventName] = useState('50m 自由形');
   const [date, setDate] = useState(todayString);
-  const [timeInput, setTimeInput] = useState('');
+  const [timeDigits, setTimeDigits] = useState('');
+  const [laps, setLaps] = useState([]); // [{ id, distance, digits }]
   const [poolName, setPoolName] = useState('');
   const [memo, setMemo] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -245,7 +342,6 @@ export default function App() {
     }
   }, [records]);
 
-  // 人物 × 種目 × 水路 ごとの自己ベスト
   const bestByKey = useMemo(() => {
     const map = new Map();
     for (const r of records) {
@@ -260,7 +356,6 @@ export default function App() {
     return map;
   }, [records]);
 
-  // 過去に入力したプール名の候補リスト
   const pastPools = useMemo(() => {
     const set = new Set();
     for (const r of records) {
@@ -269,7 +364,6 @@ export default function App() {
     return Array.from(set);
   }, [records]);
 
-  // 選択中の人物の記録一覧と、記録が存在する種目リスト
   const swimmerRecords = useMemo(() => {
     return records
       .filter((r) => r.swimmer === activeSwimmer)
@@ -284,7 +378,6 @@ export default function App() {
     return EVENTS.filter((ev) => recordedSet.has(ev));
   }, [swimmerRecords]);
 
-  // 人物切り替え時に、存在しない種目フィルターになっていたら ALL に戻す
   const effectiveFilterEvent =
     filterEvent === 'ALL' || availableEventsForSwimmer.includes(filterEvent)
       ? filterEvent
@@ -295,14 +388,49 @@ export default function App() {
     return swimmerRecords.filter((r) => r.event === effectiveFilterEvent);
   }, [swimmerRecords, effectiveFilterEvent]);
 
+  const handleAddLapRow = () => {
+    const nextDist = suggestNextLapDistance(laps, eventName);
+    setLaps((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        distance: nextDist,
+        digits: '',
+      },
+    ]);
+  };
+
+  const handleUpdateLap = (id, patch) => {
+    setLaps((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  };
+
+  const handleRemoveLap = (id) => {
+    setLaps((prev) => prev.filter((l) => l.id !== id));
+  };
+
   const handleAddRecord = (e) => {
     e.preventDefault();
     setErrorMsg('');
 
-    const ms = parseTimeToMs(timeInput);
-    if (ms == null || ms <= 0) {
-      setErrorMsg('タイムは「32.45」や「1:04.12」のように入力してください。');
+    const ms = digitsToMs(timeDigits);
+    if (ms == null) {
+      setErrorMsg('タイムは数字で入力してください（例: 32.45 なら「3245」、1:05.20 なら「10520」）。');
       return;
+    }
+
+    // Lapタイムの検証と整形
+    const parsedLaps = [];
+    for (const lap of laps) {
+      if (!lap.digits) continue; // 未入力行はスキップ
+      const lapMs = digitsToMs(lap.digits);
+      if (lapMs == null) {
+        setErrorMsg(`Lap（${lap.distance || '区間'}）のタイムが正しくありません。`);
+        return;
+      }
+      parsedLaps.push({
+        distance: (lap.distance || '').trim() || `${(parsedLaps.length + 1) * 50}m`,
+        timeMs: lapMs,
+      });
     }
 
     const newRecord = {
@@ -312,13 +440,15 @@ export default function App() {
       event: eventName,
       date: date || todayString(),
       timeMs: ms,
+      laps: parsedLaps,
       pool: poolName.trim(),
       memo: memo.trim(),
       createdAt: Date.now(),
     };
 
     setRecords((prev) => [newRecord, ...prev]);
-    setTimeInput('');
+    setTimeDigits('');
+    setLaps([]);
     setMemo('');
     setChartEvent(eventName);
     setChartCourse(course);
@@ -329,13 +459,26 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
-    const header = ['日付', '名前', '水路', '種目', 'タイム', '自己ベスト', 'プール名', 'メモ'];
+    const header = [
+      '日付',
+      '名前',
+      '水路',
+      '種目',
+      'タイム',
+      '自己ベスト',
+      'Lapタイム',
+      'プール名',
+      'メモ',
+    ];
     const sorted = [...records].sort((a, b) => b.date.localeCompare(a.date));
 
     const rows = sorted.map((r) => {
       const c = r.course || '25m';
       const bestMs = bestByKey.get(`${r.swimmer}__${r.event}__${c}`);
       const isBest = bestMs != null && r.timeMs === bestMs ? 'PB' : '';
+      const lapSummary = Array.isArray(r.laps)
+        ? r.laps.map((l) => `${l.distance}:${formatMs(l.timeMs)}`).join(' / ')
+        : '';
       const cols = [
         r.date,
         r.swimmer,
@@ -343,6 +486,7 @@ export default function App() {
         r.event,
         formatMs(r.timeMs),
         isBest,
+        lapSummary,
         r.pool || '',
         r.memo || '',
       ];
@@ -367,11 +511,9 @@ export default function App() {
       <header className="sticky top-0 z-20 border-b border-sky-200 bg-white/95 shadow-xs backdrop-blur-xs">
         <div className="bg-gradient-to-r from-sky-500 to-cyan-500 text-white">
           <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-2.5">
-            <div>
-              <h1 className="text-base font-bold tracking-tight sm:text-lg">
-                スイムタイム記録
-              </h1>
-            </div>
+            <h1 className="text-base font-bold tracking-tight sm:text-lg">
+              スイムタイム記録
+            </h1>
             <button
               type="button"
               onClick={handleExportCsv}
@@ -410,11 +552,9 @@ export default function App() {
       <main className="mx-auto max-w-3xl space-y-5 px-4 pt-4">
         {/* 入力カード */}
         <section className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-xs sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-sky-900">
-              {activeSwimmer}のタイムを記録する
-            </h2>
-          </div>
+          <h2 className="mb-3 text-sm font-bold text-sky-900">
+            {activeSwimmer}のタイムを記録する
+          </h2>
 
           {/* 短水路 / 長水路 選択 */}
           <div className="mb-3 grid grid-cols-2 gap-2">
@@ -472,17 +612,66 @@ export default function App() {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sky-800">
-                  タイム（例: 32.45 / 1:05.20）
+                  ゴールタイム（数字だけで自動整形）
                 </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="32.45"
-                  value={timeInput}
-                  onChange={(e) => setTimeInput(e.target.value)}
-                  className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-sky-950 tabular-nums focus:border-sky-400 focus:ring-2 focus:ring-sky-200 focus:outline-none"
+                <DigitTimeInput
+                  digits={timeDigits}
+                  onChangeDigits={setTimeDigits}
+                  placeholder="3245 / 10520"
                 />
               </div>
+            </div>
+
+            {/* Lapタイム入力エリア */}
+            <div className="rounded-xl border border-sky-100 bg-sky-50/50 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-900">
+                  Lapタイム（通過タイム・任意）
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddLapRow}
+                  className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-bold text-sky-700 shadow-2xs transition hover:bg-sky-100"
+                >
+                  ＋ Lapを追加
+                </button>
+              </div>
+
+              {laps.length > 0 && (
+                <div className="mt-2.5 space-y-2">
+                  {laps.map((lap, idx) => (
+                    <div key={lap.id} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={lap.distance}
+                        onChange={(e) =>
+                          handleUpdateLap(lap.id, { distance: e.target.value })
+                        }
+                        placeholder={`${(idx + 1) * 50}m`}
+                        className="w-20 shrink-0 rounded-xl border border-sky-200 bg-white px-2.5 py-1.5 text-center text-xs font-bold text-sky-950 focus:border-sky-400 focus:outline-none"
+                      />
+                      <div className="flex-1">
+                        <DigitTimeInput
+                          digits={lap.digits}
+                          onChangeDigits={(val) =>
+                            handleUpdateLap(lap.id, { digits: val })
+                          }
+                          placeholder="3120"
+                          size="small"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveLap(lap.id)}
+                        className="rounded-lg px-2 py-1 text-xs font-semibold text-sky-400 hover:bg-rose-50 hover:text-rose-600"
+                        title="行を削除"
+                      >
+                        削除
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -630,65 +819,103 @@ export default function App() {
                 const c = r.course || '25m';
                 const bestMs = bestByKey.get(`${r.swimmer}__${r.event}__${c}`);
                 const isBest = bestMs != null && r.timeMs === bestMs;
+                const hasLaps = Array.isArray(r.laps) && r.laps.length > 0;
 
                 return (
                   <li
                     key={r.id}
-                    className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-3 ${
+                    className={`rounded-xl border px-3 py-3 ${
                       isBest
                         ? 'border-amber-300 bg-amber-50/90'
                         : 'border-sky-100 bg-sky-50/40'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                            c === '50m'
-                              ? 'bg-teal-100 text-teal-800'
-                              : 'bg-sky-100 text-sky-800'
-                          }`}
-                        >
-                          {courseShortLabel(c)}
-                        </span>
-                        <span className="text-xs font-bold text-sky-950">{r.event}</span>
-                        <span className="text-xs text-sky-600">{r.date}</span>
-                        {isBest && (
-                          <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-amber-950">
-                            自己ベスト
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              c === '50m'
+                                ? 'bg-teal-100 text-teal-800'
+                                : 'bg-sky-100 text-sky-800'
+                            }`}
+                          >
+                            {courseShortLabel(c)}
                           </span>
+                          <span className="text-xs font-bold text-sky-950">{r.event}</span>
+                          <span className="text-xs text-sky-600">{r.date}</span>
+                          {isBest && (
+                            <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-amber-950">
+                              自己ベスト
+                            </span>
+                          )}
+                        </div>
+
+                        {(r.pool || r.memo) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-sky-700">
+                            {r.pool && (
+                              <span className="font-semibold text-sky-800">
+                                @{r.pool}
+                              </span>
+                            )}
+                            {r.memo && <span className="truncate">{r.memo}</span>}
+                          </div>
                         )}
                       </div>
 
-                      {(r.pool || r.memo) && (
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-sky-700">
-                          {r.pool && (
-                            <span className="font-semibold text-sky-800">
-                              @{r.pool}
-                            </span>
-                          )}
-                          {r.memo && <span className="truncate">{r.memo}</span>}
-                        </div>
-                      )}
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`text-base font-bold tabular-nums ${
+                            isBest ? 'text-amber-700' : 'text-sky-950'
+                          }`}
+                        >
+                          {formatMs(r.timeMs)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(r.id)}
+                          className="rounded px-2 py-1 text-xs text-sky-500 hover:bg-rose-50 hover:text-rose-600"
+                          title="削除"
+                        >
+                          削除
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`text-base font-bold tabular-nums ${
-                          isBest ? 'text-amber-700' : 'text-sky-950'
-                        }`}
-                      >
-                        {formatMs(r.timeMs)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(r.id)}
-                        className="rounded px-2 py-1 text-xs text-sky-500 hover:bg-rose-50 hover:text-rose-600"
-                        title="削除"
-                      >
-                        削除
-                      </button>
-                    </div>
+                    {/* Lapタイム＆区間スプリット表示 */}
+                    {hasLaps && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sky-200/60 pt-2">
+                        <span className="text-[11px] font-bold text-sky-700">Lap:</span>
+                        {r.laps.map((lap, idx) => {
+                          const prevMs = idx === 0 ? 0 : r.laps[idx - 1].timeMs;
+                          const splitMs = lap.timeMs - prevMs;
+                          return (
+                            <span
+                              key={`${lap.distance}-${idx}`}
+                              className="rounded-md bg-white/90 px-2 py-0.5 text-[11px] text-sky-900 shadow-2xs ring-1 ring-sky-200/70 tabular-nums"
+                            >
+                              <strong>{lap.distance}</strong> {formatMs(lap.timeMs)}
+                              {idx > 0 && splitMs > 0 && (
+                                <span className="ml-1 text-sky-600">
+                                  (+{formatMs(splitMs)})
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                        {/* 最終Lapからゴールまでの残り区間スプリットも自動表示 */}
+                        {(() => {
+                          const lastLap = r.laps[r.laps.length - 1];
+                          const finishSplit = r.timeMs - lastLap.timeMs;
+                          if (finishSplit <= 0) return null;
+                          return (
+                            <span className="rounded-md bg-sky-100/80 px-2 py-0.5 text-[11px] font-semibold text-sky-800 tabular-nums">
+                              Finish +{formatMs(finishSplit)}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    )}
                   </li>
                 );
               })}
