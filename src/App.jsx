@@ -88,10 +88,17 @@ function getEventDistance(eventName) {
   return m ? parseInt(m[1], 10) : 100;
 }
 
-// 種目に応じたデフォルトのLap距離行を生成
-function createDefaultLapsForEvent(eventName) {
+// 水路と種目に応じたLapの刻み幅（長水路は常に50m刻み）
+function getLapStep(eventName, courseId) {
+  if (courseId === '50m') return 50;
   const totalDist = getEventDistance(eventName);
-  const step = totalDist <= 50 ? 25 : 50;
+  return totalDist <= 50 ? 25 : 50;
+}
+
+// 種目と水路に応じたデフォルトのLap距離行を生成
+function createDefaultLapsForEvent(eventName, courseId = '25m') {
+  const totalDist = getEventDistance(eventName);
+  const step = getLapStep(eventName, courseId);
   const count = Math.max(1, Math.floor(totalDist / step));
   return Array.from({ length: count }, (_, idx) => ({
     id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -100,9 +107,8 @@ function createDefaultLapsForEvent(eventName) {
   }));
 }
 
-function suggestNextLapDistance(existingLaps, eventName) {
-  const totalDist = getEventDistance(eventName);
-  const step = totalDist <= 50 ? 25 : 50;
+function suggestNextLapDistance(existingLaps, eventName, courseId = '25m') {
+  const step = getLapStep(eventName, courseId);
   if (existingLaps.length === 0) return `${step}m`;
   const lastDist = parseInt(existingLaps[existingLaps.length - 1].distance, 10);
   if (!Number.isNaN(lastDist)) {
@@ -333,8 +339,8 @@ export default function App() {
   const [course, setCourse] = useState('25m');
   const [eventName, setEventName] = useState('50m 自由形');
   const [date, setDate] = useState(todayString);
-  const [laps, setLaps] = useState(() => createDefaultLapsForEvent('50m 自由形'));
-  const [manualGoalDigits, setManualGoalDigits] = useState(null); // 手動上書き時のみ文字列が入る
+  const [laps, setLaps] = useState(() => createDefaultLapsForEvent('50m 自由形', '25m'));
+  const [manualGoalDigits, setManualGoalDigits] = useState(null);
   const [poolName, setPoolName] = useState('');
   const [memo, setMemo] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -352,7 +358,6 @@ export default function App() {
     }
   }, [records]);
 
-  // 入力済みの最後のLapからゴールタイム（数字列）を自動算出
   const lastFilledLapDigits = useMemo(() => {
     for (let i = laps.length - 1; i >= 0; i--) {
       if (laps[i].digits) return laps[i].digits;
@@ -360,7 +365,6 @@ export default function App() {
     return '';
   }, [laps]);
 
-  // 実際にゴールタイム欄に表示・保存する数字列（手動上書きがあればそちらを優先）
   const effectiveGoalDigits =
     manualGoalDigits !== null ? manualGoalDigits : lastFilledLapDigits;
   const isAutoSyncedFromLap =
@@ -412,14 +416,24 @@ export default function App() {
     return swimmerRecords.filter((r) => r.event === effectiveFilterEvent);
   }, [swimmerRecords, effectiveFilterEvent]);
 
+  const handleCourseChange = (nextCourse) => {
+    setCourse(nextCourse);
+    // まだ数字が未入力であれば、新しい水路の刻み幅でLap行を再生成する
+    const hasAnyInput = laps.some((l) => Boolean(l.digits));
+    if (!hasAnyInput) {
+      setLaps(createDefaultLapsForEvent(eventName, nextCourse));
+      setManualGoalDigits(null);
+    }
+  };
+
   const handleEventChange = (nextEvent) => {
     setEventName(nextEvent);
-    setLaps(createDefaultLapsForEvent(nextEvent));
+    setLaps(createDefaultLapsForEvent(nextEvent, course));
     setManualGoalDigits(null);
   };
 
   const handleAddLapRow = () => {
-    const nextDist = suggestNextLapDistance(laps, eventName);
+    const nextDist = suggestNextLapDistance(laps, eventName, course);
     setLaps((prev) => [
       ...prev,
       {
@@ -449,6 +463,7 @@ export default function App() {
     }
 
     const parsedLaps = [];
+    const step = getLapStep(eventName, course);
     for (const lap of laps) {
       if (!lap.digits) continue;
       const lapMs = digitsToMs(lap.digits);
@@ -457,7 +472,7 @@ export default function App() {
         return;
       }
       parsedLaps.push({
-        distance: (lap.distance || '').trim() || `${(parsedLaps.length + 1) * 50}m`,
+        distance: (lap.distance || '').trim() || `${(parsedLaps.length + 1) * step}m`,
         timeMs: lapMs,
       });
     }
@@ -476,7 +491,7 @@ export default function App() {
     };
 
     setRecords((prev) => [newRecord, ...prev]);
-    setLaps(createDefaultLapsForEvent(eventName));
+    setLaps(createDefaultLapsForEvent(eventName, course));
     setManualGoalDigits(null);
     setMemo('');
     setChartEvent(eventName);
@@ -593,7 +608,7 @@ export default function App() {
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setCourse(c.id)}
+                  onClick={() => handleCourseChange(c.id)}
                   className={`rounded-xl border px-3 py-2 text-center text-xs font-bold transition sm:text-sm ${
                     active
                       ? c.id === '50m'
@@ -641,7 +656,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* ① Lapタイム入力エリア（先に配置） */}
+            {/* ① Lapタイム入力エリア */}
             <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
               <div className="flex items-center justify-between">
                 <div>
@@ -671,7 +686,7 @@ export default function App() {
                         onChange={(e) =>
                           handleUpdateLap(lap.id, { distance: e.target.value })
                         }
-                        placeholder={`${(idx + 1) * 50}m`}
+                        placeholder={`${(idx + 1) * getLapStep(eventName, course)}m`}
                         className="w-20 shrink-0 rounded-xl border border-sky-200 bg-white px-2.5 py-1.5 text-center text-xs font-bold text-sky-950 focus:border-sky-400 focus:outline-none"
                       />
                       <div className="flex-1">
@@ -680,7 +695,7 @@ export default function App() {
                           onChangeDigits={(val) =>
                             handleUpdateLap(lap.id, { digits: val })
                           }
-                          placeholder={idx === 0 ? '1520' : '3245'}
+                          placeholder={idx === 0 ? '3120' : '10520'}
                           size="small"
                         />
                       </div>
@@ -698,7 +713,7 @@ export default function App() {
               )}
             </div>
 
-            {/* ② ゴールタイム入力エリア（Lapの下に配置・自動反映） */}
+            {/* ② ゴールタイム入力エリア */}
             <div>
               <div className="mb-1 flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-sky-800">
