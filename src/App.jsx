@@ -33,6 +33,21 @@ const EVENTS = [
 ];
 
 const STORAGE_KEY = 'swim_time_tracker_records_v1';
+const BIRTHDAYS_KEY = 'swim_time_tracker_birthdays_v1';
+
+// 対象日時点の満年齢を計算
+function getAgeAtDate(birthDateStr, targetDateStr) {
+  if (!birthDateStr || !targetDateStr) return null;
+  const [by, bm, bd] = birthDateStr.split('-').map(Number);
+  const [ty, tm, td] = targetDateStr.split('-').map(Number);
+  if ([by, bm, bd, ty, tm, td].some(Number.isNaN)) return null;
+
+  let age = ty - by;
+  if (tm < bm || (tm === bm && td < bd)) {
+    age -= 1;
+  }
+  return age;
+}
 
 // 水路に応じた選択肢を返す（長水路50mでは25m種目を除外）
 function getAvailableEventsForCourse(courseId) {
@@ -103,15 +118,12 @@ function getEventDistance(eventName) {
   return m ? parseInt(m[1], 10) : 100;
 }
 
-// 水路と種目に応じたLapの刻み幅（長水路は常に50m刻み、短水路は50m以下25m刻み・100m以上50m刻み）
 function getLapStep(eventName, courseId) {
   if (courseId === '50m') return 50;
   const totalDist = getEventDistance(eventName);
   return totalDist <= 50 ? 25 : 50;
 }
 
-// 種目と水路に応じたデフォルトのLap距離行を生成
-// 400m以上の長距離種目は初期表示を1行（50m）にしてスマートに開始
 function createDefaultLapsForEvent(eventName, courseId = '25m') {
   const totalDist = getEventDistance(eventName);
   const step = getLapStep(eventName, courseId);
@@ -133,7 +145,6 @@ function suggestNextLapDistance(existingLaps, eventName, courseId = '25m') {
   return `${step * (existingLaps.length + 1)}m`;
 }
 
-// 数字自動整形つきのタイム入力コンポーネント
 function DigitTimeInput({ digits, onChangeDigits, placeholder = '3245', size = 'normal' }) {
   const formatted = formatDigitsPreview(digits);
   const padded = String(digits || '').replace(/\D/g, '').slice(0, 6).padStart(6, '0');
@@ -348,6 +359,19 @@ export default function App() {
     }
   });
 
+  const [birthdays, setBirthdays] = useState(() => {
+    try {
+      const raw = localStorage.getItem(BIRTHDAYS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [showBirthdayPanel, setShowBirthdayPanel] = useState(false);
+
   // 共通の選択人物
   const [activeSwimmer, setActiveSwimmer] = useState('莉玖');
 
@@ -373,6 +397,14 @@ export default function App() {
       // ストレージ容量超過時は無視
     }
   }, [records]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BIRTHDAYS_KEY, JSON.stringify(birthdays));
+    } catch {
+      // ストレージ容量超過時は無視
+    }
+  }, [birthdays]);
 
   const formEventOptions = useMemo(
     () => getAvailableEventsForCourse(course),
@@ -444,6 +476,13 @@ export default function App() {
     if (effectiveFilterEvent === 'ALL') return swimmerRecords;
     return swimmerRecords.filter((r) => r.event === effectiveFilterEvent);
   }, [swimmerRecords, effectiveFilterEvent]);
+
+  const handleBirthdayChange = (name, value) => {
+    setBirthdays((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  };
 
   const handleCourseChange = (nextCourse) => {
     setCourse(nextCourse);
@@ -544,6 +583,7 @@ export default function App() {
     const header = [
       '日付',
       '名前',
+      '年齢',
       '水路',
       '種目',
       'タイム',
@@ -558,12 +598,17 @@ export default function App() {
       const c = r.course || '25m';
       const bestMs = bestByKey.get(`${r.swimmer}__${r.event}__${c}`);
       const isBest = bestMs != null && r.timeMs === bestMs ? 'PB' : '';
+      const ageVal = birthdays[r.swimmer]
+        ? getAgeAtDate(birthdays[r.swimmer], r.date)
+        : null;
+      const ageLabel = ageVal !== null && ageVal >= 0 ? `${ageVal}歳` : '';
       const lapSummary = Array.isArray(r.laps)
         ? r.laps.map((l) => `${l.distance}:${formatMs(l.timeMs)}`).join(' / ')
         : '';
       const cols = [
         r.date,
         r.swimmer,
+        ageLabel,
         courseShortLabel(c),
         r.event,
         formatMs(r.timeMs),
@@ -589,21 +634,30 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-sky-100/80 via-sky-50/40 to-cyan-50/70 pb-12 text-sky-950">
-      {/* ヘッダー ＋ 共通の人物セレクター */}
+      {/* ヘッダー ＋ 共通の人物セレクター ＋ 生年月日設定 */}
       <header className="sticky top-0 z-20 border-b border-sky-200 bg-white/95 shadow-xs backdrop-blur-xs">
         <div className="bg-gradient-to-r from-sky-500 to-cyan-500 text-white">
           <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-2.5">
             <h1 className="text-base font-bold tracking-tight sm:text-lg">
               スイムタイム記録
             </h1>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={records.length === 0}
-              className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-sky-600 shadow-xs transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              CSV書き出し
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBirthdayPanel((prev) => !prev)}
+                className="rounded-lg border border-white/60 bg-white/15 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-white/25"
+              >
+                生年月日設定
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={records.length === 0}
+                className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-sky-600 shadow-xs transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                CSV書き出し
+              </button>
+            </div>
           </div>
         </div>
 
@@ -612,6 +666,9 @@ export default function App() {
           <div className="grid grid-cols-3 gap-2">
             {SWIMMERS.map((name) => {
               const active = activeSwimmer === name;
+              const birth = birthdays[name];
+              const ageToday = birth ? getAgeAtDate(birth, todayString()) : null;
+
               return (
                 <button
                   key={name}
@@ -623,11 +680,53 @@ export default function App() {
                       : 'border-sky-200/80 bg-sky-50/70 text-sky-900 hover:bg-sky-100/80'
                   }`}
                 >
-                  {name}
+                  <div>{name}</div>
+                  {ageToday !== null && ageToday >= 0 && (
+                    <div
+                      className={`text-[10px] font-semibold ${
+                        active ? 'text-sky-100' : 'text-sky-600'
+                      }`}
+                    >
+                      {ageToday}歳
+                    </div>
+                  )}
                 </button>
               );
             })}
           </div>
+
+          {/* 生年月日設定パネル（開閉式） */}
+          {showBirthdayPanel && (
+            <div className="mt-2.5 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-900">
+                  生年月日登録（記録時の年齢表示に使用）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowBirthdayPanel(false)}
+                  className="text-xs font-semibold text-sky-600 hover:text-sky-800"
+                >
+                  閉じる
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {SWIMMERS.map((name) => (
+                  <div key={name} className="rounded-lg bg-white p-2 ring-1 ring-sky-200/70">
+                    <label className="mb-1 block text-xs font-bold text-sky-900">
+                      {name}
+                    </label>
+                    <input
+                      type="date"
+                      value={birthdays[name] || ''}
+                      onChange={(e) => handleBirthdayChange(name, e.target.value)}
+                      className="w-full rounded-lg border border-sky-200 px-2 py-1 text-xs text-sky-950 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -928,6 +1027,10 @@ export default function App() {
                 const bestMs = bestByKey.get(`${r.swimmer}__${r.event}__${c}`);
                 const isBest = bestMs != null && r.timeMs === bestMs;
                 const hasLaps = Array.isArray(r.laps) && r.laps.length > 0;
+                const ageVal = birthdays[r.swimmer]
+                  ? getAgeAtDate(birthdays[r.swimmer], r.date)
+                  : null;
+                const showAgeBadge = ageVal !== null && ageVal >= 0;
 
                 return (
                   <li
@@ -952,6 +1055,11 @@ export default function App() {
                           </span>
                           <span className="text-xs font-bold text-sky-950">{r.event}</span>
                           <span className="text-xs text-sky-600">{r.date}</span>
+                          {showAgeBadge && (
+                            <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                              {ageVal}歳
+                            </span>
+                          )}
                           {isBest && (
                             <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-amber-950">
                               自己ベスト
