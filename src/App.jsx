@@ -35,18 +35,31 @@ const EVENTS = [
 const STORAGE_KEY = 'swim_time_tracker_records_v1';
 const BIRTHDAYS_KEY = 'swim_time_tracker_birthdays_v1';
 
-// 対象日時点の満年齢を計算
-function getAgeAtDate(birthDateStr, targetDateStr) {
+// 対象日時点の「年・月」差を計算（{ years, months } を返す。誕生日前なら null）
+function getAgeYearsMonths(birthDateStr, targetDateStr) {
   if (!birthDateStr || !targetDateStr) return null;
   const [by, bm, bd] = birthDateStr.split('-').map(Number);
   const [ty, tm, td] = targetDateStr.split('-').map(Number);
   if ([by, bm, bd, ty, tm, td].some(Number.isNaN)) return null;
 
-  let age = ty - by;
-  if (tm < bm || (tm === bm && td < bd)) {
-    age -= 1;
+  let years = ty - by;
+  let months = tm - bm;
+
+  if (td < bd) {
+    months -= 1;
   }
-  return age;
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+
+  if (years < 0) return null;
+  return { years, months };
+}
+
+function formatAgeYearsMonths(ageObj) {
+  if (!ageObj) return '';
+  return `${ageObj.years}歳${ageObj.months}ヶ月`;
 }
 
 // 水路に応じた選択肢を返す（長水路50mでは25m種目を除外）
@@ -575,7 +588,14 @@ export default function App() {
     setChartCourse(course);
   };
 
-  const handleDelete = (id) => {
+  const handleDelete = (record) => {
+    const target = typeof record === 'object' && record !== null ? record : null;
+    const id = target ? target.id : record;
+    const summary = target
+      ? `${target.swimmer}の「${target.event}（${formatMs(target.timeMs)}・${target.date}）」`
+      : 'この記録';
+    const ok = window.confirm(`${summary}を削除しますか？\n削除した記録は元に戻せません。`);
+    if (!ok) return;
     setRecords((prev) => prev.filter((r) => r.id !== id));
   };
 
@@ -598,10 +618,10 @@ export default function App() {
       const c = r.course || '25m';
       const bestMs = bestByKey.get(`${r.swimmer}__${r.event}__${c}`);
       const isBest = bestMs != null && r.timeMs === bestMs ? 'PB' : '';
-      const ageVal = birthdays[r.swimmer]
-        ? getAgeAtDate(birthdays[r.swimmer], r.date)
+      const ageObj = birthdays[r.swimmer]
+        ? getAgeYearsMonths(birthdays[r.swimmer], r.date)
         : null;
-      const ageLabel = ageVal !== null && ageVal >= 0 ? `${ageVal}歳` : '';
+      const ageLabel = formatAgeYearsMonths(ageObj);
       const lapSummary = Array.isArray(r.laps)
         ? r.laps.map((l) => `${l.distance}:${formatMs(l.timeMs)}`).join(' / ')
         : '';
@@ -667,7 +687,7 @@ export default function App() {
             {SWIMMERS.map((name) => {
               const active = activeSwimmer === name;
               const birth = birthdays[name];
-              const ageToday = birth ? getAgeAtDate(birth, todayString()) : null;
+              const ageToday = birth ? getAgeYearsMonths(birth, todayString()) : null;
 
               return (
                 <button
@@ -681,13 +701,13 @@ export default function App() {
                   }`}
                 >
                   <div>{name}</div>
-                  {ageToday !== null && ageToday >= 0 && (
+                  {ageToday && (
                     <div
                       className={`text-[10px] font-semibold ${
                         active ? 'text-sky-100' : 'text-sky-600'
                       }`}
                     >
-                      {ageToday}歳
+                      {formatAgeYearsMonths(ageToday)}
                     </div>
                   )}
                 </button>
@@ -1027,10 +1047,10 @@ export default function App() {
                 const bestMs = bestByKey.get(`${r.swimmer}__${r.event}__${c}`);
                 const isBest = bestMs != null && r.timeMs === bestMs;
                 const hasLaps = Array.isArray(r.laps) && r.laps.length > 0;
-                const ageVal = birthdays[r.swimmer]
-                  ? getAgeAtDate(birthdays[r.swimmer], r.date)
+                const ageObj = birthdays[r.swimmer]
+                  ? getAgeYearsMonths(birthdays[r.swimmer], r.date)
                   : null;
-                const showAgeBadge = ageVal !== null && ageVal >= 0;
+                const ageLabel = formatAgeYearsMonths(ageObj);
 
                 return (
                   <li
@@ -1055,9 +1075,9 @@ export default function App() {
                           </span>
                           <span className="text-xs font-bold text-sky-950">{r.event}</span>
                           <span className="text-xs text-sky-600">{r.date}</span>
-                          {showAgeBadge && (
+                          {ageLabel && (
                             <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
-                              {ageVal}歳
+                              {ageLabel}
                             </span>
                           )}
                           {isBest && (
@@ -1089,7 +1109,7 @@ export default function App() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleDelete(r.id)}
+                          onClick={() => handleDelete(r)}
                           className="rounded px-2 py-1 text-xs text-sky-500 hover:bg-rose-50 hover:text-rose-600"
                           title="削除"
                         >
