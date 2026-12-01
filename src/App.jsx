@@ -83,13 +83,23 @@ function courseShortLabel(courseId) {
   return courseId === '50m' ? '長水路' : '短水路';
 }
 
-// 種目名から距離数値を取得（例: "200m 個人メドレー" -> 200）
 function getEventDistance(eventName) {
   const m = String(eventName).match(/^(\d+)m/);
   return m ? parseInt(m[1], 10) : 100;
 }
 
-// 次のLap距離の初期候補を推定（50m刻み、50m種目なら25m）
+// 種目に応じたデフォルトのLap距離行を生成
+function createDefaultLapsForEvent(eventName) {
+  const totalDist = getEventDistance(eventName);
+  const step = totalDist <= 50 ? 25 : 50;
+  const count = Math.max(1, Math.floor(totalDist / step));
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    distance: `${(idx + 1) * step}m`,
+    digits: '',
+  }));
+}
+
 function suggestNextLapDistance(existingLaps, eventName) {
   const totalDist = getEventDistance(eventName);
   const step = totalDist <= 50 ? 25 : 50;
@@ -323,8 +333,8 @@ export default function App() {
   const [course, setCourse] = useState('25m');
   const [eventName, setEventName] = useState('50m 自由形');
   const [date, setDate] = useState(todayString);
-  const [timeDigits, setTimeDigits] = useState('');
-  const [laps, setLaps] = useState([]); // [{ id, distance, digits }]
+  const [laps, setLaps] = useState(() => createDefaultLapsForEvent('50m 自由形'));
+  const [manualGoalDigits, setManualGoalDigits] = useState(null); // 手動上書き時のみ文字列が入る
   const [poolName, setPoolName] = useState('');
   const [memo, setMemo] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -341,6 +351,20 @@ export default function App() {
       // ストレージ容量超過時は無視
     }
   }, [records]);
+
+  // 入力済みの最後のLapからゴールタイム（数字列）を自動算出
+  const lastFilledLapDigits = useMemo(() => {
+    for (let i = laps.length - 1; i >= 0; i--) {
+      if (laps[i].digits) return laps[i].digits;
+    }
+    return '';
+  }, [laps]);
+
+  // 実際にゴールタイム欄に表示・保存する数字列（手動上書きがあればそちらを優先）
+  const effectiveGoalDigits =
+    manualGoalDigits !== null ? manualGoalDigits : lastFilledLapDigits;
+  const isAutoSyncedFromLap =
+    manualGoalDigits === null && Boolean(lastFilledLapDigits);
 
   const bestByKey = useMemo(() => {
     const map = new Map();
@@ -388,6 +412,12 @@ export default function App() {
     return swimmerRecords.filter((r) => r.event === effectiveFilterEvent);
   }, [swimmerRecords, effectiveFilterEvent]);
 
+  const handleEventChange = (nextEvent) => {
+    setEventName(nextEvent);
+    setLaps(createDefaultLapsForEvent(nextEvent));
+    setManualGoalDigits(null);
+  };
+
   const handleAddLapRow = () => {
     const nextDist = suggestNextLapDistance(laps, eventName);
     setLaps((prev) => [
@@ -412,16 +442,15 @@ export default function App() {
     e.preventDefault();
     setErrorMsg('');
 
-    const ms = digitsToMs(timeDigits);
+    const ms = digitsToMs(effectiveGoalDigits);
     if (ms == null) {
-      setErrorMsg('タイムは数字で入力してください（例: 32.45 なら「3245」、1:05.20 なら「10520」）。');
+      setErrorMsg('Lapタイム（またはゴールタイム）を数字で入力してください（例: 32.45 なら「3245」）。');
       return;
     }
 
-    // Lapタイムの検証と整形
     const parsedLaps = [];
     for (const lap of laps) {
-      if (!lap.digits) continue; // 未入力行はスキップ
+      if (!lap.digits) continue;
       const lapMs = digitsToMs(lap.digits);
       if (lapMs == null) {
         setErrorMsg(`Lap（${lap.distance || '区間'}）のタイムが正しくありません。`);
@@ -447,8 +476,8 @@ export default function App() {
     };
 
     setRecords((prev) => [newRecord, ...prev]);
-    setTimeDigits('');
-    setLaps([]);
+    setLaps(createDefaultLapsForEvent(eventName));
+    setManualGoalDigits(null);
     setMemo('');
     setChartEvent(eventName);
     setChartCourse(course);
@@ -580,7 +609,8 @@ export default function App() {
           </div>
 
           <form onSubmit={handleAddRecord} className="space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {/* 日付・種目 */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sky-800">
                   日付
@@ -599,7 +629,7 @@ export default function App() {
                 </label>
                 <select
                   value={eventName}
-                  onChange={(e) => setEventName(e.target.value)}
+                  onChange={(e) => handleEventChange(e.target.value)}
                   className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm text-sky-950 focus:border-sky-400 focus:ring-2 focus:ring-sky-200 focus:outline-none"
                 >
                   {EVENTS.map((ev) => (
@@ -609,25 +639,19 @@ export default function App() {
                   ))}
                 </select>
               </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-sky-800">
-                  ゴールタイム（数字だけで自動整形）
-                </label>
-                <DigitTimeInput
-                  digits={timeDigits}
-                  onChangeDigits={setTimeDigits}
-                  placeholder="3245 / 10520"
-                />
-              </div>
             </div>
 
-            {/* Lapタイム入力エリア */}
-            <div className="rounded-xl border border-sky-100 bg-sky-50/50 p-3">
+            {/* ① Lapタイム入力エリア（先に配置） */}
+            <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-sky-900">
-                  Lapタイム（通過タイム・任意）
-                </span>
+                <div>
+                  <span className="text-xs font-bold text-sky-900">
+                    Lapタイム（通過タイム）
+                  </span>
+                  <span className="ml-1.5 text-[11px] text-sky-600">
+                    ※最後のLapがゴールタイムに自動反映
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={handleAddLapRow}
@@ -656,7 +680,7 @@ export default function App() {
                           onChangeDigits={(val) =>
                             handleUpdateLap(lap.id, { digits: val })
                           }
-                          placeholder="3120"
+                          placeholder={idx === 0 ? '1520' : '3245'}
                           size="small"
                         />
                       </div>
@@ -674,6 +698,35 @@ export default function App() {
               )}
             </div>
 
+            {/* ② ゴールタイム入力エリア（Lapの下に配置・自動反映） */}
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-sky-800">
+                  ゴールタイム（最終Lapから自動反映）
+                </label>
+                {isAutoSyncedFromLap && (
+                  <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                    最終Lapから自動反映中
+                  </span>
+                )}
+                {manualGoalDigits !== null && lastFilledLapDigits && (
+                  <button
+                    type="button"
+                    onClick={() => setManualGoalDigits(null)}
+                    className="text-[11px] font-bold text-sky-600 underline hover:text-sky-800"
+                  >
+                    最終Lapに戻す
+                  </button>
+                )}
+              </div>
+              <DigitTimeInput
+                digits={effectiveGoalDigits}
+                onChangeDigits={(val) => setManualGoalDigits(val)}
+                placeholder="3245 / 10520"
+              />
+            </div>
+
+            {/* プール名・メモ */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sky-800">
@@ -903,7 +956,6 @@ export default function App() {
                             </span>
                           );
                         })}
-                        {/* 最終Lapからゴールまでの残り区間スプリットも自動表示 */}
                         {(() => {
                           const lastLap = r.laps[r.laps.length - 1];
                           const finishSplit = r.timeMs - lastLap.timeMs;
