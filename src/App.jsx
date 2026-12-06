@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { isSupabaseConfigured, supabase } from './supabaseClient';
 
 const DEFAULT_SWIMMERS = ['莉玖', '葵生', '敬大'];
 const DEFAULT_POOLS = [];
+const DEFAULT_FAMILY_ID = 'family-a';
 
 const COURSES = [
   { id: '25m', label: '短水路 (25m)', shortLabel: '短水路' },
@@ -33,12 +35,28 @@ const EVENTS = [
   '400m 個人メドレー',
 ];
 
-const STORAGE_KEY = 'swim_time_tracker_records_v1';
-const BIRTHDAYS_KEY = 'swim_time_tracker_birthdays_v1';
-const SWIMMERS_KEY = 'swim_time_tracker_swimmers_v1';
-const POOLS_MASTER_KEY = 'swim_time_tracker_pools_v1';
+const ACTIVE_FAMILY_KEY = 'swim_time_tracker_active_family_v1';
 
-// 対象日時点の「年・月」差を計算（{ years, months } を返す。誕生日前なら null）
+function familyStorageKeys(familyId) {
+  const safe = encodeURIComponent(familyId || DEFAULT_FAMILY_ID);
+  return {
+    records: `swim_time_tracker_records_${safe}_v1`,
+    birthdays: `swim_time_tracker_birthdays_${safe}_v1`,
+    swimmers: `swim_time_tracker_swimmers_${safe}_v1`,
+    pools: `swim_time_tracker_pools_${safe}_v1`,
+  };
+}
+
+function loadJsonFromStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
 function getAgeYearsMonths(birthDateStr, targetDateStr) {
   if (!birthDateStr || !targetDateStr) return null;
   const [by, bm, bd] = birthDateStr.split('-').map(Number);
@@ -65,7 +83,6 @@ function formatAgeYearsMonths(ageObj) {
   return `${ageObj.years}歳${ageObj.months}ヶ月`;
 }
 
-// 水路に応じた選択肢を返す（長水路50mでは25m種目を除外）
 function getAvailableEventsForCourse(courseId) {
   if (courseId === '50m') {
     return EVENTS.filter((ev) => !ev.startsWith('25m '));
@@ -73,7 +90,6 @@ function getAvailableEventsForCourse(courseId) {
   return EVENTS;
 }
 
-// 数字列（最大6桁: MMSScc）をミリ秒に変換
 function digitsToMs(digits) {
   const clean = String(digits || '').replace(/\D/g, '').slice(0, 6);
   if (!clean) return null;
@@ -86,7 +102,6 @@ function digitsToMs(digits) {
   return total > 0 ? total : null;
 }
 
-// ミリ秒を数字列（MMSScc / SScc）に変換（記録編集の初期値用）
 function msToDigits(ms) {
   if (typeof ms !== 'number' || Number.isNaN(ms) || ms <= 0) return '';
   const totalCentis = Math.round(ms / 10);
@@ -103,7 +118,6 @@ function msToDigits(ms) {
   return `${parseInt(ss, 10) || 0}${cc}`.replace(/^0+(?=\d{3,})/, '');
 }
 
-// 入力中の数字列をプレビュー表示用に整形（例: "3245" -> "32.45", "10520" -> "1:05.20"）
 function formatDigitsPreview(digits) {
   const clean = String(digits || '').replace(/\D/g, '').slice(0, 6);
   if (!clean) return '';
@@ -381,52 +395,43 @@ function TimeTrendChart({ records, swimmerName, eventName, courseId }) {
 }
 
 export default function App() {
-  const [swimmers, setSwimmers] = useState(() => {
+  const [familyId, setFamilyId] = useState(() => {
     try {
-      const raw = localStorage.getItem(SWIMMERS_KEY);
-      if (!raw) return DEFAULT_SWIMMERS;
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SWIMMERS;
+      return localStorage.getItem(ACTIVE_FAMILY_KEY) || DEFAULT_FAMILY_ID;
     } catch {
-      return DEFAULT_SWIMMERS;
+      return DEFAULT_FAMILY_ID;
     }
+  });
+  const [familyInput, setFamilyInput] = useState(familyId);
+
+  const keys = useMemo(() => familyStorageKeys(familyId), [familyId]);
+
+  const [swimmers, setSwimmers] = useState(() => {
+    const loaded = loadJsonFromStorage(familyStorageKeys(familyId).swimmers, DEFAULT_SWIMMERS);
+    return Array.isArray(loaded) && loaded.length > 0 ? loaded : DEFAULT_SWIMMERS;
   });
 
   const [poolMaster, setPoolMaster] = useState(() => {
-    try {
-      const raw = localStorage.getItem(POOLS_MASTER_KEY);
-      if (!raw) return DEFAULT_POOLS;
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : DEFAULT_POOLS;
-    } catch {
-      return DEFAULT_POOLS;
-    }
+    const loaded = loadJsonFromStorage(familyStorageKeys(familyId).pools, DEFAULT_POOLS);
+    return Array.isArray(loaded) ? loaded : DEFAULT_POOLS;
   });
 
   const [records, setRecords] = useState(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+    const loaded = loadJsonFromStorage(familyStorageKeys(familyId).records, []);
+    return Array.isArray(loaded) ? loaded : [];
   });
 
   const [birthdays, setBirthdays] = useState(() => {
-    try {
-      const raw = localStorage.getItem(BIRTHDAYS_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      return {};
-    }
+    const loaded = loadJsonFromStorage(familyStorageKeys(familyId).birthdays, {});
+    return loaded && typeof loaded === 'object' ? loaded : {};
   });
 
+  // Supabase同期状態
+  const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('');
+
   // 管理パネル開閉状態
-  const [activePanel, setActivePanel] = useState(null); // 'swimmers' | 'pools' | 'birthdays' | null
+  const [activePanel, setActivePanel] = useState(null); // 'family' | 'swimmers' | 'pools' | 'birthdays' | null
   const [newSwimmerName, setNewSwimmerName] = useState('');
   const [swimmerEditDrafts, setSwimmerEditDrafts] = useState({});
   const [newPoolName, setNewPoolName] = useState('');
@@ -435,7 +440,7 @@ export default function App() {
   // 共通の選択人物
   const [activeSwimmer, setActiveSwimmer] = useState(() => swimmers[0] || '莉玖');
 
-  // 編集中レコードID（null のときは新規追加モード）
+  // 編集中レコードID
   const [editingRecordId, setEditingRecordId] = useState(null);
 
   // 入力フォーム状態
@@ -453,37 +458,67 @@ export default function App() {
   const [chartCourse, setChartCourse] = useState('25m');
   const [filterEvent, setFilterEvent] = useState('ALL');
 
-  useEffect(() => {
+  // 家族ID切替時にその家族の localStorage データを読み込む
+  const switchFamilyId = (nextRaw) => {
+    const normalized = (nextRaw || '').trim() || DEFAULT_FAMILY_ID;
+    setFamilyId(normalized);
+    setFamilyInput(normalized);
     try {
-      localStorage.setItem(SWIMMERS_KEY, JSON.stringify(swimmers));
+      localStorage.setItem(ACTIVE_FAMILY_KEY, normalized);
     } catch {
-      // ストレージ容量超過時は無視
+      // ignore
     }
-  }, [swimmers]);
+
+    const nextKeys = familyStorageKeys(normalized);
+    const nextSwimmers = loadJsonFromStorage(nextKeys.swimmers, DEFAULT_SWIMMERS);
+    const validSwimmers =
+      Array.isArray(nextSwimmers) && nextSwimmers.length > 0
+        ? nextSwimmers
+        : DEFAULT_SWIMMERS;
+    const nextPools = loadJsonFromStorage(nextKeys.pools, DEFAULT_POOLS);
+    const nextRecords = loadJsonFromStorage(nextKeys.records, []);
+    const nextBirthdays = loadJsonFromStorage(nextKeys.birthdays, {});
+
+    setSwimmers(validSwimmers);
+    setPoolMaster(Array.isArray(nextPools) ? nextPools : DEFAULT_POOLS);
+    setRecords(Array.isArray(nextRecords) ? nextRecords : []);
+    setBirthdays(nextBirthdays && typeof nextBirthdays === 'object' ? nextBirthdays : {});
+    setActiveSwimmer(validSwimmers[0]);
+    setEditingRecordId(null);
+    setSyncStatus(`家族ID「${normalized}」のローカルデータを読み込みました。`);
+  };
 
   useEffect(() => {
     try {
-      localStorage.setItem(POOLS_MASTER_KEY, JSON.stringify(poolMaster));
+      localStorage.setItem(keys.swimmers, JSON.stringify(swimmers));
     } catch {
-      // ストレージ容量超過時は無視
+      // ignore
     }
-  }, [poolMaster]);
+  }, [keys.swimmers, swimmers]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+      localStorage.setItem(keys.pools, JSON.stringify(poolMaster));
     } catch {
-      // ストレージ容量超過時は無視
+      // ignore
     }
-  }, [records]);
+  }, [keys.pools, poolMaster]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(BIRTHDAYS_KEY, JSON.stringify(birthdays));
+      localStorage.setItem(keys.records, JSON.stringify(records));
     } catch {
-      // ストレージ容量超過時は無視
+      // ignore
     }
-  }, [birthdays]);
+  }, [keys.records, records]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(keys.birthdays, JSON.stringify(birthdays));
+    } catch {
+      // ignore
+    }
+  }, [keys.birthdays, birthdays]);
 
   useEffect(() => {
     if (!swimmers.includes(activeSwimmer) && swimmers.length > 0) {
@@ -497,6 +532,126 @@ export default function App() {
       return next;
     });
   }, [swimmers, activeSwimmer]);
+
+  // Supabaseへ手動同期（送信・上書き）
+  const handleSyncToSupabase = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      setSyncStatus('環境変数（VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY）が未設定です。');
+      return;
+    }
+    setSyncing(true);
+    setSyncStatus('');
+
+    try {
+      // 1. 家族設定（選手・生年月日・プールマスタ）を upsert
+      const { error: settingsError } = await supabase
+        .from('swim_family_settings')
+        .upsert(
+          {
+            family_id: familyId,
+            swimmers,
+            birthdays,
+            pool_master: poolMaster,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'family_id' }
+        );
+      if (settingsError) throw settingsError;
+
+      // 2. 記録を upsert（現在のローカル記録を同期）
+      if (records.length > 0) {
+        const rows = records.map((r) => ({
+          family_id: familyId,
+          id: r.id,
+          swimmer: r.swimmer,
+          course: r.course || '25m',
+          event: r.event,
+          date: r.date,
+          time_ms: r.timeMs,
+          laps: Array.isArray(r.laps) ? r.laps : [],
+          pool: r.pool || '',
+          memo: r.memo || '',
+          created_at: r.createdAt || Date.now(),
+        }));
+
+        const { error: recordsError } = await supabase
+          .from('swim_records')
+          .upsert(rows, { onConflict: 'family_id,id' });
+        if (recordsError) throw recordsError;
+      }
+
+      const nowTime = new Date().toLocaleTimeString('ja-JP', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setSyncStatus(`「${familyId}」をSupabaseへ同期しました（${nowTime}・${records.length}件）`);
+    } catch (err) {
+      setSyncStatus(`同期エラー: ${err?.message || '通信に失敗しました'}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Supabaseから手動取得（読み込み）
+  const handlePullFromSupabase = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      setSyncStatus('環境変数（VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY）が未設定です。');
+      return;
+    }
+    setSyncing(true);
+    setSyncStatus('');
+
+    try {
+      const { data: settingsRow, error: settingsError } = await supabase
+        .from('swim_family_settings')
+        .select('swimmers, birthdays, pool_master')
+        .eq('family_id', familyId)
+        .maybeSingle();
+      if (settingsError) throw settingsError;
+
+      const { data: recordRows, error: recordsError } = await supabase
+        .from('swim_records')
+        .select('id, swimmer, course, event, date, time_ms, laps, pool, memo, created_at')
+        .eq('family_id', familyId)
+        .order('created_at', { ascending: false });
+      if (recordsError) throw recordsError;
+
+      if (settingsRow) {
+        if (Array.isArray(settingsRow.swimmers) && settingsRow.swimmers.length > 0) {
+          setSwimmers(settingsRow.swimmers);
+        }
+        if (settingsRow.birthdays && typeof settingsRow.birthdays === 'object') {
+          setBirthdays(settingsRow.birthdays);
+        }
+        if (Array.isArray(settingsRow.pool_master)) {
+          setPoolMaster(settingsRow.pool_master);
+        }
+      }
+
+      const mappedRecords = Array.isArray(recordRows)
+        ? recordRows.map((row) => ({
+            id: row.id,
+            swimmer: row.swimmer,
+            course: row.course || '25m',
+            event: row.event,
+            date: row.date,
+            timeMs: Number(row.time_ms),
+            laps: Array.isArray(row.laps) ? row.laps : [],
+            pool: row.pool || '',
+            memo: row.memo || '',
+            createdAt: Number(row.created_at) || Date.now(),
+          }))
+        : [];
+
+      setRecords(mappedRecords);
+      setEditingRecordId(null);
+      setSyncStatus(`「${familyId}」の最新データを取得しました（${mappedRecords.length}件）`);
+    } catch (err) {
+      setSyncStatus(`取得エラー: ${err?.message || '通信に失敗しました'}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const formEventOptions = useMemo(
     () => getAvailableEventsForCourse(course),
@@ -537,7 +692,6 @@ export default function App() {
     return map;
   }, [records]);
 
-  // プール候補（マスタ優先＋過去記録のプール名を重複なしで統合）
   const selectablePools = useMemo(() => {
     const list = [...poolMaster];
     const seen = new Set(list);
@@ -579,7 +733,6 @@ export default function App() {
     setActivePanel((prev) => (prev === panelName ? null : panelName));
   };
 
-  // 選手追加
   const handleAddSwimmer = (e) => {
     e.preventDefault();
     setPanelMsg('');
@@ -598,7 +751,6 @@ export default function App() {
     setPanelMsg(`「${trimmed}」を追加しました。`);
   };
 
-  // 選手名変更（記録・生年月日も引き継ぎ）
   const handleRenameSwimmer = (oldName) => {
     setPanelMsg('');
     const nextName = (swimmerEditDrafts[oldName] ?? oldName).trim();
@@ -630,7 +782,6 @@ export default function App() {
     setPanelMsg(`「${oldName}」を「${nextName}」に変更しました。`);
   };
 
-  // 選手削除（最低1人は維持）
   const handleRemoveSwimmer = (targetName) => {
     setPanelMsg('');
     if (swimmers.length <= 1) {
@@ -650,7 +801,6 @@ export default function App() {
     setPanelMsg(`「${targetName}」を削除しました。`);
   };
 
-  // プールマスタ追加
   const handleAddPoolMaster = (e) => {
     e.preventDefault();
     setPanelMsg('');
@@ -669,7 +819,6 @@ export default function App() {
     setPanelMsg(`プールマスタに「${trimmed}」を追加しました。`);
   };
 
-  // プールマスタ削除
   const handleRemovePoolMaster = (targetPool) => {
     setPoolMaster((prev) => prev.filter((p) => p !== targetPool));
     setPanelMsg(`プールマスタから「${targetPool}」を削除しました。`);
@@ -727,7 +876,6 @@ export default function App() {
     setLaps((prev) => prev.filter((l) => l.id !== id));
   };
 
-  // 記録の編集開始
   const handleStartEditRecord = (record) => {
     setErrorMsg('');
     setEditingRecordId(record.id);
@@ -761,7 +909,6 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // 編集キャンセル
   const handleCancelEdit = () => {
     setEditingRecordId(null);
     setErrorMsg('');
@@ -770,7 +917,6 @@ export default function App() {
     setMemo('');
   };
 
-  // 新規保存 / 更新保存
   const handleSubmitRecord = (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -905,20 +1051,31 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `swim-records_${todayString()}.csv`;
+    a.download = `swim-records_${familyId}_${todayString()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-sky-100/80 via-sky-50/40 to-cyan-50/70 pb-12 text-sky-950">
-      {/* ヘッダー ＋ 管理ボタン ＋ 共通の人物セレクター */}
+      {/* ヘッダー ＋ 家族ID・同期バー ＋ 人物セレクター */}
       <header className="sticky top-0 z-20 border-b border-sky-200 bg-white/95 shadow-xs backdrop-blur-xs">
         <div className="bg-gradient-to-r from-sky-500 to-cyan-500 text-white">
           <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-            <h1 className="text-base font-bold tracking-tight sm:text-lg">
-              スイムタイム記録
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base font-bold tracking-tight sm:text-lg">
+                スイムタイム記録
+              </h1>
+              <button
+                type="button"
+                onClick={() => togglePanel('family')}
+                className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-white/30"
+                title="家族IDを切り替える"
+              >
+                ID: {familyId}
+              </button>
+            </div>
+
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -929,7 +1086,7 @@ export default function App() {
                     : 'border-white/60 bg-white/15 text-white hover:bg-white/25'
                 }`}
               >
-                選手管理
+                選手
               </button>
               <button
                 type="button"
@@ -940,7 +1097,7 @@ export default function App() {
                     : 'border-white/60 bg-white/15 text-white hover:bg-white/25'
                 }`}
               >
-                プール管理
+                プール
               </button>
               <button
                 type="button"
@@ -959,14 +1116,46 @@ export default function App() {
                 disabled={records.length === 0}
                 className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-sky-600 shadow-xs transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                CSV書き出し
+                CSV
               </button>
             </div>
           </div>
         </div>
 
-        {/* 共通人物切り替えタブ */}
-        <div className="mx-auto max-w-3xl px-4 py-2.5">
+        {/* 家族ID・Supabase手動同期バー ＋ 人物切り替えタブ */}
+        <div className="mx-auto max-w-3xl space-y-2.5 px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-sky-900">保存: localStorage</span>
+              <span className="text-sky-400">|</span>
+              <span className="font-semibold text-sky-700">家族: {familyId}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handlePullFromSupabase}
+                disabled={syncing || !isSupabaseConfigured}
+                className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-bold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {syncing ? '処理中...' : 'Supabaseから取得'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSyncToSupabase}
+                disabled={syncing || !isSupabaseConfigured}
+                className="rounded-lg bg-teal-600 px-2.5 py-1 text-xs font-bold text-white shadow-2xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {syncing ? '同期中...' : 'Supabaseへ同期'}
+              </button>
+            </div>
+          </div>
+
+          {syncStatus && (
+            <p className="rounded-lg bg-sky-100/80 px-3 py-1.5 text-xs font-semibold text-sky-900">
+              {syncStatus}
+            </p>
+          )}
+
           <div
             className="grid gap-2"
             style={{
@@ -1004,9 +1193,61 @@ export default function App() {
             })}
           </div>
 
-          {/* ① 選手管理パネル */}
+          {/* ① 家族ID切替パネル */}
+          {activePanel === 'family' && (
+            <div className="space-y-2.5 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-900">
+                  家族IDの切替（家族A / 家族B などの識別子）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
+                  className="text-xs font-semibold text-sky-600 hover:text-sky-800"
+                >
+                  閉じる
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={familyInput}
+                  onChange={(e) => setFamilyInput(e.target.value)}
+                  placeholder="例: family-a / family-b"
+                  className="flex-1 rounded-lg border border-sky-200 bg-white px-3 py-1.5 text-xs text-sky-950 focus:border-sky-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    switchFamilyId(familyInput);
+                    setActivePanel(null);
+                  }}
+                  className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                >
+                  切替
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {['family-a', 'family-b'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      switchFamilyId(preset);
+                      setActivePanel(null);
+                    }}
+                    className="rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100"
+                  >
+                    {preset} に切替
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ② 選手管理パネル */}
           {activePanel === 'swimmers' && (
-            <div className="mt-2.5 space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+            <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-sky-900">
                   選手の追加・名前変更・削除（現在 {swimmers.length}名）
@@ -1083,9 +1324,9 @@ export default function App() {
             </div>
           )}
 
-          {/* ② プールマスタ管理パネル */}
+          {/* ③ プールマスタ管理パネル */}
           {activePanel === 'pools' && (
-            <div className="mt-2.5 space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+            <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-sky-900">
                   プールマスタ登録・管理（{poolMaster.length}件）
@@ -1156,9 +1397,9 @@ export default function App() {
             </div>
           )}
 
-          {/* ③ 生年月日設定パネル */}
+          {/* ④ 生年月日設定パネル */}
           {activePanel === 'birthdays' && (
-            <div className="mt-2.5 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+            <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-bold text-sky-900">
                   生年月日登録（「○歳○ヶ月」表示に使用）
@@ -1211,7 +1452,6 @@ export default function App() {
             )}
           </div>
 
-          {/* 短水路 / 長水路 選択 */}
           <div className="mb-3 grid grid-cols-2 gap-2">
             {COURSES.map((c) => {
               const active = course === c.id;
@@ -1235,7 +1475,6 @@ export default function App() {
           </div>
 
           <form onSubmit={handleSubmitRecord} className="space-y-3">
-            {/* 日付・種目 */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sky-800">
@@ -1354,7 +1593,7 @@ export default function App() {
               />
             </div>
 
-            {/* プール名（マスタ選択＋自由入力）・メモ */}
+            {/* プール名・メモ */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2">
@@ -1480,7 +1719,7 @@ export default function App() {
           />
         </section>
 
-        {/* 記録一覧（選択中の人物 × 種目別フィルター） */}
+        {/* 記録一覧 */}
         <section className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-3 flex flex-col gap-2">
             <div className="flex items-center justify-between">
@@ -1619,7 +1858,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Lapタイム＆区間スプリット表示 */}
                     {hasLaps && (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sky-200/60 pt-2">
                         <span className="text-[11px] font-bold text-sky-700">Lap:</span>
