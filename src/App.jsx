@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-const SWIMMERS = ['莉玖', '葵生', '敬大'];
+const DEFAULT_SWIMMERS = ['莉玖', '葵生', '敬大'];
+const DEFAULT_POOLS = [];
 
 const COURSES = [
   { id: '25m', label: '短水路 (25m)', shortLabel: '短水路' },
@@ -34,6 +35,8 @@ const EVENTS = [
 
 const STORAGE_KEY = 'swim_time_tracker_records_v1';
 const BIRTHDAYS_KEY = 'swim_time_tracker_birthdays_v1';
+const SWIMMERS_KEY = 'swim_time_tracker_swimmers_v1';
+const POOLS_MASTER_KEY = 'swim_time_tracker_pools_v1';
 
 // 対象日時点の「年・月」差を計算（{ years, months } を返す。誕生日前なら null）
 function getAgeYearsMonths(birthDateStr, targetDateStr) {
@@ -81,6 +84,23 @@ function digitsToMs(digits) {
   if (seconds >= 60) return null;
   const total = (minutes * 60 + seconds) * 1000 + centis * 10;
   return total > 0 ? total : null;
+}
+
+// ミリ秒を数字列（MMSScc / SScc）に変換（記録編集の初期値用）
+function msToDigits(ms) {
+  if (typeof ms !== 'number' || Number.isNaN(ms) || ms <= 0) return '';
+  const totalCentis = Math.round(ms / 10);
+  const centis = totalCentis % 100;
+  const totalSeconds = Math.floor(totalCentis / 100);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60);
+
+  const cc = String(centis).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  if (minutes > 0) {
+    return `${minutes}${ss}${cc}`.slice(0, 6);
+  }
+  return `${parseInt(ss, 10) || 0}${cc}`.replace(/^0+(?=\d{3,})/, '');
 }
 
 // 入力中の数字列をプレビュー表示用に整形（例: "3245" -> "32.45", "10520" -> "1:05.20"）
@@ -361,6 +381,28 @@ function TimeTrendChart({ records, swimmerName, eventName, courseId }) {
 }
 
 export default function App() {
+  const [swimmers, setSwimmers] = useState(() => {
+    try {
+      const raw = localStorage.getItem(SWIMMERS_KEY);
+      if (!raw) return DEFAULT_SWIMMERS;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SWIMMERS;
+    } catch {
+      return DEFAULT_SWIMMERS;
+    }
+  });
+
+  const [poolMaster, setPoolMaster] = useState(() => {
+    try {
+      const raw = localStorage.getItem(POOLS_MASTER_KEY);
+      if (!raw) return DEFAULT_POOLS;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : DEFAULT_POOLS;
+    } catch {
+      return DEFAULT_POOLS;
+    }
+  });
+
   const [records, setRecords] = useState(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -383,10 +425,18 @@ export default function App() {
     }
   });
 
-  const [showBirthdayPanel, setShowBirthdayPanel] = useState(false);
+  // 管理パネル開閉状態
+  const [activePanel, setActivePanel] = useState(null); // 'swimmers' | 'pools' | 'birthdays' | null
+  const [newSwimmerName, setNewSwimmerName] = useState('');
+  const [swimmerEditDrafts, setSwimmerEditDrafts] = useState({});
+  const [newPoolName, setNewPoolName] = useState('');
+  const [panelMsg, setPanelMsg] = useState('');
 
   // 共通の選択人物
-  const [activeSwimmer, setActiveSwimmer] = useState('莉玖');
+  const [activeSwimmer, setActiveSwimmer] = useState(() => swimmers[0] || '莉玖');
+
+  // 編集中レコードID（null のときは新規追加モード）
+  const [editingRecordId, setEditingRecordId] = useState(null);
 
   // 入力フォーム状態
   const [course, setCourse] = useState('25m');
@@ -405,6 +455,22 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(SWIMMERS_KEY, JSON.stringify(swimmers));
+    } catch {
+      // ストレージ容量超過時は無視
+    }
+  }, [swimmers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(POOLS_MASTER_KEY, JSON.stringify(poolMaster));
+    } catch {
+      // ストレージ容量超過時は無視
+    }
+  }, [poolMaster]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
     } catch {
       // ストレージ容量超過時は無視
@@ -418,6 +484,19 @@ export default function App() {
       // ストレージ容量超過時は無視
     }
   }, [birthdays]);
+
+  useEffect(() => {
+    if (!swimmers.includes(activeSwimmer) && swimmers.length > 0) {
+      setActiveSwimmer(swimmers[0]);
+    }
+    setSwimmerEditDrafts((prev) => {
+      const next = {};
+      for (const s of swimmers) {
+        next[s] = prev[s] !== undefined ? prev[s] : s;
+      }
+      return next;
+    });
+  }, [swimmers, activeSwimmer]);
 
   const formEventOptions = useMemo(
     () => getAvailableEventsForCourse(course),
@@ -458,13 +537,18 @@ export default function App() {
     return map;
   }, [records]);
 
-  const pastPools = useMemo(() => {
-    const set = new Set();
+  // プール候補（マスタ優先＋過去記録のプール名を重複なしで統合）
+  const selectablePools = useMemo(() => {
+    const list = [...poolMaster];
+    const seen = new Set(list);
     for (const r of records) {
-      if (r.pool && r.pool.trim()) set.add(r.pool.trim());
+      if (r.pool && r.pool.trim() && !seen.has(r.pool.trim())) {
+        seen.add(r.pool.trim());
+        list.push(r.pool.trim());
+      }
     }
-    return Array.from(set);
-  }, [records]);
+    return list;
+  }, [poolMaster, records]);
 
   const swimmerRecords = useMemo(() => {
     return records
@@ -489,6 +573,107 @@ export default function App() {
     if (effectiveFilterEvent === 'ALL') return swimmerRecords;
     return swimmerRecords.filter((r) => r.event === effectiveFilterEvent);
   }, [swimmerRecords, effectiveFilterEvent]);
+
+  const togglePanel = (panelName) => {
+    setPanelMsg('');
+    setActivePanel((prev) => (prev === panelName ? null : panelName));
+  };
+
+  // 選手追加
+  const handleAddSwimmer = (e) => {
+    e.preventDefault();
+    setPanelMsg('');
+    const trimmed = newSwimmerName.trim();
+    if (!trimmed) {
+      setPanelMsg('追加する名前を入力してください。');
+      return;
+    }
+    if (swimmers.includes(trimmed)) {
+      setPanelMsg(`「${trimmed}」はすでに登録されています。`);
+      return;
+    }
+    setSwimmers((prev) => [...prev, trimmed]);
+    setActiveSwimmer(trimmed);
+    setNewSwimmerName('');
+    setPanelMsg(`「${trimmed}」を追加しました。`);
+  };
+
+  // 選手名変更（記録・生年月日も引き継ぎ）
+  const handleRenameSwimmer = (oldName) => {
+    setPanelMsg('');
+    const nextName = (swimmerEditDrafts[oldName] ?? oldName).trim();
+    if (!nextName) {
+      setPanelMsg('名前を空にはできません。');
+      return;
+    }
+    if (nextName === oldName) return;
+    if (swimmers.includes(nextName)) {
+      setPanelMsg(`「${nextName}」はすでに存在します。`);
+      return;
+    }
+
+    setSwimmers((prev) => prev.map((s) => (s === oldName ? nextName : s)));
+    setRecords((prev) =>
+      prev.map((r) => (r.swimmer === oldName ? { ...r, swimmer: nextName } : r))
+    );
+    setBirthdays((prev) => {
+      const next = { ...prev };
+      if (next[oldName] !== undefined) {
+        next[nextName] = next[oldName];
+        delete next[oldName];
+      }
+      return next;
+    });
+    if (activeSwimmer === oldName) {
+      setActiveSwimmer(nextName);
+    }
+    setPanelMsg(`「${oldName}」を「${nextName}」に変更しました。`);
+  };
+
+  // 選手削除（最低1人は維持）
+  const handleRemoveSwimmer = (targetName) => {
+    setPanelMsg('');
+    if (swimmers.length <= 1) {
+      setPanelMsg('選手は最低1人必要です。');
+      return;
+    }
+    const ok = window.confirm(
+      `「${targetName}」をリストから削除しますか？\n（※すでに保存されている記録データはそのまま残ります）`
+    );
+    if (!ok) return;
+
+    const nextList = swimmers.filter((s) => s !== targetName);
+    setSwimmers(nextList);
+    if (activeSwimmer === targetName) {
+      setActiveSwimmer(nextList[0]);
+    }
+    setPanelMsg(`「${targetName}」を削除しました。`);
+  };
+
+  // プールマスタ追加
+  const handleAddPoolMaster = (e) => {
+    e.preventDefault();
+    setPanelMsg('');
+    const trimmed = newPoolName.trim();
+    if (!trimmed) {
+      setPanelMsg('プール名を入力してください。');
+      return;
+    }
+    if (poolMaster.includes(trimmed)) {
+      setPanelMsg(`「${trimmed}」はすでにプールマスタに登録されています。`);
+      return;
+    }
+    setPoolMaster((prev) => [...prev, trimmed]);
+    setPoolName(trimmed);
+    setNewPoolName('');
+    setPanelMsg(`プールマスタに「${trimmed}」を追加しました。`);
+  };
+
+  // プールマスタ削除
+  const handleRemovePoolMaster = (targetPool) => {
+    setPoolMaster((prev) => prev.filter((p) => p !== targetPool));
+    setPanelMsg(`プールマスタから「${targetPool}」を削除しました。`);
+  };
 
   const handleBirthdayChange = (name, value) => {
     setBirthdays((prev) => ({
@@ -542,7 +727,51 @@ export default function App() {
     setLaps((prev) => prev.filter((l) => l.id !== id));
   };
 
-  const handleAddRecord = (e) => {
+  // 記録の編集開始
+  const handleStartEditRecord = (record) => {
+    setErrorMsg('');
+    setEditingRecordId(record.id);
+    if (record.swimmer && swimmers.includes(record.swimmer)) {
+      setActiveSwimmer(record.swimmer);
+    }
+    const recCourse = record.course || '25m';
+    const available = getAvailableEventsForCourse(recCourse);
+    const recEvent = available.includes(record.event)
+      ? record.event
+      : available[0] || '50m 自由形';
+
+    setCourse(recCourse);
+    setEventName(recEvent);
+    setDate(record.date || todayString());
+
+    const loadedLaps =
+      Array.isArray(record.laps) && record.laps.length > 0
+        ? record.laps.map((lap, idx) => ({
+            id: `${record.id}-lap-${idx}`,
+            distance: lap.distance || `${(idx + 1) * getLapStep(recEvent, recCourse)}m`,
+            digits: msToDigits(lap.timeMs),
+          }))
+        : createDefaultLapsForEvent(recEvent, recCourse);
+
+    setLaps(loadedLaps);
+    setManualGoalDigits(msToDigits(record.timeMs));
+    setPoolName(record.pool || '');
+    setMemo(record.memo || '');
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // 編集キャンセル
+  const handleCancelEdit = () => {
+    setEditingRecordId(null);
+    setErrorMsg('');
+    setLaps(createDefaultLapsForEvent(eventName, course));
+    setManualGoalDigits(null);
+    setMemo('');
+  };
+
+  // 新規保存 / 更新保存
+  const handleSubmitRecord = (e) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -567,20 +796,46 @@ export default function App() {
       });
     }
 
-    const newRecord = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      swimmer: activeSwimmer,
-      course,
-      event: eventName,
-      date: date || todayString(),
-      timeMs: ms,
-      laps: parsedLaps,
-      pool: poolName.trim(),
-      memo: memo.trim(),
-      createdAt: Date.now(),
-    };
+    const trimmedPool = poolName.trim();
+    if (trimmedPool && !poolMaster.includes(trimmedPool)) {
+      setPoolMaster((prev) => [...prev, trimmedPool]);
+    }
 
-    setRecords((prev) => [newRecord, ...prev]);
+    if (editingRecordId) {
+      setRecords((prev) =>
+        prev.map((r) =>
+          r.id === editingRecordId
+            ? {
+                ...r,
+                swimmer: activeSwimmer,
+                course,
+                event: eventName,
+                date: date || todayString(),
+                timeMs: ms,
+                laps: parsedLaps,
+                pool: trimmedPool,
+                memo: memo.trim(),
+              }
+            : r
+        )
+      );
+      setEditingRecordId(null);
+    } else {
+      const newRecord = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        swimmer: activeSwimmer,
+        course,
+        event: eventName,
+        date: date || todayString(),
+        timeMs: ms,
+        laps: parsedLaps,
+        pool: trimmedPool,
+        memo: memo.trim(),
+        createdAt: Date.now(),
+      };
+      setRecords((prev) => [newRecord, ...prev]);
+    }
+
     setLaps(createDefaultLapsForEvent(eventName, course));
     setManualGoalDigits(null);
     setMemo('');
@@ -596,6 +851,9 @@ export default function App() {
       : 'この記録';
     const ok = window.confirm(`${summary}を削除しますか？\n削除した記録は元に戻せません。`);
     if (!ok) return;
+    if (editingRecordId === id) {
+      setEditingRecordId(null);
+    }
     setRecords((prev) => prev.filter((r) => r.id !== id));
   };
 
@@ -654,26 +912,52 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-sky-100/80 via-sky-50/40 to-cyan-50/70 pb-12 text-sky-950">
-      {/* ヘッダー ＋ 共通の人物セレクター ＋ 生年月日設定 */}
+      {/* ヘッダー ＋ 管理ボタン ＋ 共通の人物セレクター */}
       <header className="sticky top-0 z-20 border-b border-sky-200 bg-white/95 shadow-xs backdrop-blur-xs">
         <div className="bg-gradient-to-r from-sky-500 to-cyan-500 text-white">
-          <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-2.5">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
             <h1 className="text-base font-bold tracking-tight sm:text-lg">
               スイムタイム記録
             </h1>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setShowBirthdayPanel((prev) => !prev)}
-                className="rounded-lg border border-white/60 bg-white/15 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-white/25"
+                onClick={() => togglePanel('swimmers')}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                  activePanel === 'swimmers'
+                    ? 'border-white bg-white text-sky-700'
+                    : 'border-white/60 bg-white/15 text-white hover:bg-white/25'
+                }`}
               >
-                生年月日設定
+                選手管理
+              </button>
+              <button
+                type="button"
+                onClick={() => togglePanel('pools')}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                  activePanel === 'pools'
+                    ? 'border-white bg-white text-sky-700'
+                    : 'border-white/60 bg-white/15 text-white hover:bg-white/25'
+                }`}
+              >
+                プール管理
+              </button>
+              <button
+                type="button"
+                onClick={() => togglePanel('birthdays')}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                  activePanel === 'birthdays'
+                    ? 'border-white bg-white text-sky-700'
+                    : 'border-white/60 bg-white/15 text-white hover:bg-white/25'
+                }`}
+              >
+                生年月日
               </button>
               <button
                 type="button"
                 onClick={handleExportCsv}
                 disabled={records.length === 0}
-                className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-sky-600 shadow-xs transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-45"
+                className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-sky-600 shadow-xs transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 CSV書き出し
               </button>
@@ -683,8 +967,13 @@ export default function App() {
 
         {/* 共通人物切り替えタブ */}
         <div className="mx-auto max-w-3xl px-4 py-2.5">
-          <div className="grid grid-cols-3 gap-2">
-            {SWIMMERS.map((name) => {
+          <div
+            className="grid gap-2"
+            style={{
+              gridTemplateColumns: `repeat(${Math.min(swimmers.length, 4)}, minmax(0, 1fr))`,
+            }}
+          >
+            {swimmers.map((name) => {
               const active = activeSwimmer === name;
               const birth = birthdays[name];
               const ageToday = birth ? getAgeYearsMonths(birth, todayString()) : null;
@@ -700,7 +989,7 @@ export default function App() {
                       : 'border-sky-200/80 bg-sky-50/70 text-sky-900 hover:bg-sky-100/80'
                   }`}
                 >
-                  <div>{name}</div>
+                  <div className="truncate px-1">{name}</div>
                   {ageToday && (
                     <div
                       className={`text-[10px] font-semibold ${
@@ -715,23 +1004,175 @@ export default function App() {
             })}
           </div>
 
-          {/* 生年月日設定パネル（開閉式） */}
-          {showBirthdayPanel && (
-            <div className="mt-2.5 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
-              <div className="mb-2 flex items-center justify-between">
+          {/* ① 選手管理パネル */}
+          {activePanel === 'swimmers' && (
+            <div className="mt-2.5 space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+              <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-sky-900">
-                  生年月日登録（記録時の年齢表示に使用）
+                  選手の追加・名前変更・削除（現在 {swimmers.length}名）
                 </span>
                 <button
                   type="button"
-                  onClick={() => setShowBirthdayPanel(false)}
+                  onClick={() => setActivePanel(null)}
+                  className="text-xs font-semibold text-sky-600 hover:text-sky-800"
+                >
+                  閉じる
+                </button>
+              </div>
+
+              <form onSubmit={handleAddSwimmer} className="flex gap-2">
+                <input
+                  type="text"
+                  value={newSwimmerName}
+                  onChange={(e) => setNewSwimmerName(e.target.value)}
+                  placeholder="新しい選手名を入力"
+                  className="flex-1 rounded-lg border border-sky-200 bg-white px-3 py-1.5 text-xs text-sky-950 focus:border-sky-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                >
+                  追加
+                </button>
+              </form>
+
+              <div className="space-y-2">
+                {swimmers.map((name) => {
+                  const draft = swimmerEditDrafts[name] ?? name;
+                  const changed = draft.trim() !== name && draft.trim() !== '';
+                  return (
+                    <div
+                      key={name}
+                      className="flex items-center gap-2 rounded-lg bg-white p-2 ring-1 ring-sky-200/70"
+                    >
+                      <input
+                        type="text"
+                        value={draft}
+                        onChange={(e) =>
+                          setSwimmerEditDrafts((prev) => ({
+                            ...prev,
+                            [name]: e.target.value,
+                          }))
+                        }
+                        className="min-w-0 flex-1 rounded-lg border border-sky-200 px-2.5 py-1 text-xs font-bold text-sky-950 focus:border-sky-400 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={!changed}
+                        onClick={() => handleRenameSwimmer(name)}
+                        className="rounded-lg bg-sky-100 px-2.5 py-1 text-xs font-bold text-sky-800 hover:bg-sky-200 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        変更
+                      </button>
+                      <button
+                        type="button"
+                        disabled={swimmers.length <= 1}
+                        onClick={() => handleRemoveSwimmer(name)}
+                        className="rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        削除
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {panelMsg && (
+                <p className="text-xs font-semibold text-sky-800">{panelMsg}</p>
+              )}
+            </div>
+          )}
+
+          {/* ② プールマスタ管理パネル */}
+          {activePanel === 'pools' && (
+            <div className="mt-2.5 space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-900">
+                  プールマスタ登録・管理（{poolMaster.length}件）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
+                  className="text-xs font-semibold text-sky-600 hover:text-sky-800"
+                >
+                  閉じる
+                </button>
+              </div>
+
+              <form onSubmit={handleAddPoolMaster} className="flex gap-2">
+                <input
+                  type="text"
+                  value={newPoolName}
+                  onChange={(e) => setNewPoolName(e.target.value)}
+                  placeholder="例: アクアパレットまつやま"
+                  className="flex-1 rounded-lg border border-sky-200 bg-white px-3 py-1.5 text-xs text-sky-950 focus:border-sky-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-700"
+                >
+                  マスタ追加
+                </button>
+              </form>
+
+              {poolMaster.length === 0 ? (
+                <p className="text-xs text-sky-600">
+                  登録済みのプールマスタはありません。よく行くプールを追加しておくと入力時にすぐ選べます。
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {poolMaster.map((p) => (
+                    <span
+                      key={p}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-sky-900 ring-1 ring-sky-200/80"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPoolName(p);
+                          setActivePanel(null);
+                        }}
+                        className="hover:text-sky-600"
+                        title="このプールを入力欄にセット"
+                      >
+                        {p}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePoolMaster(p)}
+                        className="text-sky-400 hover:text-rose-600"
+                        title="マスタから削除"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {panelMsg && (
+                <p className="text-xs font-semibold text-sky-800">{panelMsg}</p>
+              )}
+            </div>
+          )}
+
+          {/* ③ 生年月日設定パネル */}
+          {activePanel === 'birthdays' && (
+            <div className="mt-2.5 rounded-xl border border-sky-200 bg-sky-50/80 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-900">
+                  生年月日登録（「○歳○ヶ月」表示に使用）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
                   className="text-xs font-semibold text-sky-600 hover:text-sky-800"
                 >
                   閉じる
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {SWIMMERS.map((name) => (
+                {swimmers.map((name) => (
                   <div key={name} className="rounded-lg bg-white p-2 ring-1 ring-sky-200/70">
                     <label className="mb-1 block text-xs font-bold text-sky-900">
                       {name}
@@ -751,11 +1192,24 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-3xl space-y-5 px-4 pt-4">
-        {/* 入力カード */}
-        <section className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-xs sm:p-5">
-          <h2 className="mb-3 text-sm font-bold text-sky-900">
-            {activeSwimmer}のタイムを記録する
-          </h2>
+        {/* 入力・編集カード */}
+        <section
+          className={`rounded-2xl border bg-white p-4 shadow-xs sm:p-5 ${
+            editingRecordId ? 'border-amber-400 ring-2 ring-amber-200/70' : 'border-sky-200/80'
+          }`}
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-sky-900">
+              {editingRecordId
+                ? `${activeSwimmer}の記録を編集する`
+                : `${activeSwimmer}のタイムを記録する`}
+            </h2>
+            {editingRecordId && (
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                編集中
+              </span>
+            )}
+          </div>
 
           {/* 短水路 / 長水路 選択 */}
           <div className="mb-3 grid grid-cols-2 gap-2">
@@ -780,7 +1234,7 @@ export default function App() {
             })}
           </div>
 
-          <form onSubmit={handleAddRecord} className="space-y-3">
+          <form onSubmit={handleSubmitRecord} className="space-y-3">
             {/* 日付・種目 */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -900,25 +1354,44 @@ export default function App() {
               />
             </div>
 
-            {/* プール名・メモ */}
+            {/* プール名（マスタ選択＋自由入力）・メモ */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sky-800">
-                  プール名（任意・履歴から選択可）
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-sky-800">
+                    プール名（マスタ選択・手入力可）
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => togglePanel('pools')}
+                    className="text-[11px] font-semibold text-sky-600 underline hover:text-sky-800"
+                  >
+                    マスタ編集
+                  </button>
+                </div>
+                {selectablePools.length > 0 && (
+                  <select
+                    value={selectablePools.includes(poolName) ? poolName : ''}
+                    onChange={(e) => {
+                      if (e.target.value) setPoolName(e.target.value);
+                    }}
+                    className="mb-1.5 w-full rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-1.5 text-xs font-semibold text-sky-900 focus:border-sky-400 focus:outline-none"
+                  >
+                    <option value="">-- 登録済みプールから選ぶ --</option>
+                    {selectablePools.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <input
                   type="text"
-                  list="pool-history"
                   placeholder="例: アクアパレットまつやま"
                   value={poolName}
                   onChange={(e) => setPoolName(e.target.value)}
                   className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm text-sky-950 focus:border-sky-400 focus:ring-2 focus:ring-sky-200 focus:outline-none"
                 />
-                <datalist id="pool-history">
-                  {pastPools.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -941,12 +1414,29 @@ export default function App() {
               </p>
             )}
 
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 py-2.5 text-sm font-bold text-white shadow-xs transition hover:from-sky-600 hover:to-cyan-600"
-            >
-              {activeSwimmer}のタイムを保存（{courseShortLabel(course)}）
-            </button>
+            <div className="flex gap-2">
+              {editingRecordId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-bold text-sky-800 transition hover:bg-sky-100"
+                >
+                  キャンセル
+                </button>
+              )}
+              <button
+                type="submit"
+                className={`flex-1 rounded-xl py-2.5 text-sm font-bold text-white shadow-xs transition ${
+                  editingRecordId
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600'
+                    : 'bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-600 hover:to-cyan-600'
+                }`}
+              >
+                {editingRecordId
+                  ? `${activeSwimmer}の記録を更新する（${courseShortLabel(course)}）`
+                  : `${activeSwimmer}のタイムを保存（${courseShortLabel(course)}）`}
+              </button>
+            </div>
           </form>
         </section>
 
@@ -1051,17 +1541,20 @@ export default function App() {
                   ? getAgeYearsMonths(birthdays[r.swimmer], r.date)
                   : null;
                 const ageLabel = formatAgeYearsMonths(ageObj);
+                const isEditingThis = editingRecordId === r.id;
 
                 return (
                   <li
                     key={r.id}
                     className={`rounded-xl border px-3 py-3 ${
-                      isBest
+                      isEditingThis
+                        ? 'border-amber-400 bg-amber-100/70'
+                        : isBest
                         ? 'border-amber-300 bg-amber-50/90'
                         : 'border-sky-100 bg-sky-50/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
@@ -1099,7 +1592,7 @@ export default function App() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2">
                         <span
                           className={`text-base font-bold tabular-nums ${
                             isBest ? 'text-amber-700' : 'text-sky-950'
@@ -1107,6 +1600,14 @@ export default function App() {
                         >
                           {formatMs(r.timeMs)}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditRecord(r)}
+                          className="rounded px-2 py-1 text-xs font-semibold text-sky-600 hover:bg-sky-100 hover:text-sky-800"
+                          title="編集"
+                        >
+                          編集
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleDelete(r)}
